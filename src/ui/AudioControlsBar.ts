@@ -50,7 +50,7 @@ export class AudioControlsBar {
         </div>
       </div>
       <div class="transport-end">
-        <a id="dock-store" target="_blank" rel="noopener noreferrer" hidden><img src="/itunes.svg" width="105" alt="Get it on the iTunes Store"></a>
+        <a id="dock-store" target="_blank" rel="noopener noreferrer" hidden><img src="./itunes.svg" width="105" alt="Get it on the iTunes Store"></a>
         <div id="dock-speed-wrapper">
           <button id="btn-speed" aria-controls="dock-speed-menu" aria-expanded="false"></button>
         </div>

@@ -30,7 +30,7 @@ export class AppleMusicPanel {
       <a id="apple-store" target="_blank" rel="noopener noreferrer"
         class="flex shrink-0 items-center justify-between gap-2 border-t border-white/10 pt-2" hidden>
         <span class="track-copy"><strong></strong><small></small></span>
-        <img src="/itunes.svg" width="106" height="31" class="shrink-0" alt="Get it on the iTunes Store">
+        <img src="./itunes.svg" width="106" height="31" class="shrink-0" alt="Get it on the iTunes Store">
       </a>`;
     this.search = root.querySelector('#apple-search-input')!;
     this.library = root.querySelector('#apple-library')!;

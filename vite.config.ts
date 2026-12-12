@@ -2,6 +2,8 @@ import { defineConfig } from 'vite';
 import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
+  // The public site can be served from the project's subdirectory.
+  base: './',
   plugins: [
     tailwindcss(),
   ],

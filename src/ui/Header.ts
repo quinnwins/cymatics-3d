@@ -31,7 +31,7 @@ export class Header {
     onToggleImmersive?: () => void
   ) {
     this.element.innerHTML = `
-      <div class="brand"><img src="/soundform.svg" width="34" height="34" alt=""/><h1>SoundForm <span>3D</span></h1></div>
+      <div class="brand"><img src="./soundform.svg" width="34" height="34" alt=""/><h1>SoundForm <span>3D</span></h1></div>
       <nav aria-label="Studio" class="studio-nav">
         <button id="btn-mode-music" data-mode="music">${icon(Music2, 17)}Music Studio</button>
         <button id="btn-mode-freq" data-mode="frequency">${icon(AudioLines, 17)}Frequencies</button>
