@@ -1,5 +1,7 @@
 # SoundForm 3D
 
+[**Open SoundForm in your browser**](https://quinnwins.github.io/cymatics-3d/)
+
 Press **Play** to watch the bass in *Cosmic Odyssey* bend a floating droplet. Turn off the droplet and particles to see where grains collect on the vibrating plate. Then switch to **Frequencies**, try a steady tone, and compare the shapes.
 
 ![SoundForm playing its built-in Cosmic Odyssey track in immersive view](./assets/soundform-showcase.gif)
@@ -57,9 +59,11 @@ node scripts/verify-cymatics.mjs
 
 The browser check uses Chrome or Chromium. Set `CHROME_PATH` if needed. It clicks Play, Pause and Play again, checks audio levels, and inspects the rendered scene. Add `--providers` for an online check of both public preview players. Add `--showcase` to record the built-in track and 3D canvas to `showcase_video/soundform.webm`.
 
+To release an update, run [Validate SoundForm](https://github.com/quinnwins/cymatics-3d/actions/workflows/validate.yml) on `main` and select **Publish the verified build from main to GitHub Pages**. Ordinary pushes run checks only.
+
 ## Cube averaging experiment
 
-Open [the field trial](http://localhost:3000/?view=field-average) to isolate the cube with a stationary camera and a one-second averaging window. Regular startup uses a live sphere with all three layers visible.
+Open [the field trial](https://quinnwins.github.io/cymatics-3d/?view=field-average) to isolate the cube with a stationary camera and a one-second averaging window. Regular startup uses a live sphere with all three layers visible.
 
 With **Cube**, **Particles** and **Nodes** selected, **Trap average** switches between live particles and a trailing window of 50 to 1,000 ms. The label reports how much history is actually available. The plate, droplet, other shapes and antinodes stay live. Dragging the camera does not change the sampled grid.
 
