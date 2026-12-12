@@ -113,6 +113,10 @@ class MockAudioContext {
       disconnect: vi.fn(),
     };
   }
+  public suspend() {
+    this.state = 'suspended';
+    return Promise.resolve();
+  }
   public resume() {
     this.state = 'running';
     return Promise.resolve();
@@ -237,6 +241,34 @@ describe('AudioEngine Transport & Scrubber', () => {
     expect(audioEngine.demoGenerator?.getIsPlaying()).toBe(false);
   });
 
+  it.each(['startMicrophone', 'startVoiceBiometrics'] as const)(
+    'releases a late %s grant after leaving the microphone',
+    async start => {
+      const stop = vi.fn();
+      let grant!: () => void;
+      const permission = new Promise(resolve => {
+        grant = () => resolve({ getTracks: () => [{ stop }] });
+      });
+      let showPrompt!: () => void;
+      const prompted = new Promise<void>(resolve => { showPrompt = resolve; });
+      vi.stubGlobal('navigator', {
+        mediaDevices: { getUserMedia: () => { showPrompt(); return permission; } },
+      });
+      try {
+        const result = audioEngine[start]();
+        await prompted;
+        audioEngine.stopAll();
+        grant();
+        expect(await result).toBe(false);
+        expect(stop).toHaveBeenCalledOnce();
+        expect(audioEngine.isMicrophoneActive()).toBe(false);
+        expect(audioEngine.voiceBiometrics?.getIsLiveMic()).toBe(false);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+  );
+
   it('should stop frequency synthesizer cleanly when stopFrequency() is called', () => {
     audioEngine.playFrequency(432);
     expect(audioEngine.getMode()).toBe('frequency-lab');
@@ -260,7 +292,7 @@ describe('AudioEngine Transport & Scrubber', () => {
     expect(audioEngine.getActiveTrackId()).toBe('cosmic-odyssey');
   });
 
-  it('should load Apple Music and Spotify streaming tracks and update metadata cleanly', async () => {
+  it('shows preview metadata without treating a full song length as seekable audio', async () => {
     const mockTrack = {
       id: 'apple-12345',
       title: 'Midnight Resonance',
@@ -279,7 +311,8 @@ describe('AudioEngine Transport & Scrubber', () => {
     expect(audioEngine.getStreamingTrackTitle()).toBe('Midnight Resonance');
     expect(audioEngine.getStreamingTrackArtist()).toBe('Synthesizer Ensemble');
     expect(audioEngine.getStreamingTrackArtwork()).toBe('https://example.com/art.jpg');
-    expect(audioEngine.getDuration()).toBe(180);
+    expect(audioEngine.getDuration()).toBe(0);
+    expect(audioEngine.isSeekable()).toBe(false);
 
     // Switching mode to demo-track should clear streaming track
     audioEngine.setMode('demo-track');
@@ -303,7 +336,7 @@ describe('AudioEngine Transport & Scrubber', () => {
     expect(audioEngine.getPlaybackSpeed()).toBe(4.0);
   });
 
-  it('should persist configured sound speed when loading new audio files or streaming tracks', async () => {
+  it('should persist configured sound speed when loading new audio files', async () => {
     audioEngine.setPlaybackSpeed(1.25);
     expect(audioEngine.getPlaybackSpeed()).toBe(1.25);
 

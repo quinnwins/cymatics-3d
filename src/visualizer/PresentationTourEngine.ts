@@ -1,82 +1,60 @@
-/**
- * PresentationTourEngine.ts
- * SoundForm 3D - Executive Keynote Presentation & Nobel Committee Automated Tour Engine
- *
- * Orchestrates:
- * 1. Mode switching across all 7 verified visual styles.
- * 2. Synchronized audio synthesis & pitch changes.
- * 3. Autonomous camera orbit and focus trajectories.
- * 4. Step-by-step timer management with pause/resume support.
- * 5. Keyboard hotkeys: Space (Pause/Resume), ArrowRight (Next), ArrowLeft (Prev), Escape (Exit).
- */
+import type { VisualizerEngine } from './VisualizerEngine';
+import type { AudioEngine } from '../audio/AudioEngine';
+import type { PresentationTourHUD, TourStep } from '../ui/PresentationTourHUD';
+import type { EngineMode } from '../ui/Header';
 
-import { VisualizerEngine } from './VisualizerEngine';
-import { AudioEngine } from '../audio/AudioEngine';
-import { PresentationTourHUD, TourStep } from '../ui/PresentationTourHUD';
-import { EngineMode } from '../ui/Header';
+type Chapter = TourStep & { mode: EngineMode; pitch?: number };
 
 export class PresentationTourEngine {
   private currentStepIndex = 0;
   private isRunning = false;
   private isPaused = false;
-  private timerHandle: any = null;
-  private keydownListener: ((e: KeyboardEvent) => void) | null = null;
+  private timer?: number;
+  private deadline = 0;
+  private remainingMs = 0;
+  private resumeAudio?: () => void;
 
-  public static readonly TOUR_STEPS: TourStep[] = [
+  public static readonly TOUR_STEPS: Chapter[] = [
     {
-      id: 'music-space',
-      chapterNumber: 1,
-      title: '3D Wave Propagation & Music Space',
-      badge: 'WAVE PHYSICS',
-      subtitle: 'Sound waves radiate outward as concentric spheres, mapped in real time to the music frequency spectrum.',
+      id: 'music-space', chapterNumber: 1, mode: 'music', badge: 'Music Studio',
+      title: 'Music in motion',
+      subtitle: 'Listen for the bass in Cosmic Odyssey. Watch how the shape changes with each pulse.',
       durationMs: 14000,
     },
     {
-      id: 'cymatics-lab',
-      chapterNumber: 2,
-      title: '3D Standing Waves & Cymatics',
-      badge: 'STANDING WAVES',
-      subtitle: 'Standing sound waves create quiet pressure nodes where particles naturally gather and hover.',
+      id: 'cymatics-lab', chapterNumber: 2, mode: 'frequency', badge: 'Frequencies', pitch: 118,
+      title: 'A single tone',
+      subtitle: 'With one steady pitch, the pattern settles. Look for places where the particles gather.',
       durationMs: 14000,
     },
     {
-      id: 'bio-acoustics',
-      chapterNumber: 3,
-      title: 'Cell Mechanics & Sorting',
-      badge: 'BIOPHYSICS',
-      subtitle: 'Sound frequencies separate different cell types based on their natural elasticity and physical properties.',
+      id: 'bio-acoustics', chapterNumber: 3, mode: 'bio', badge: 'Bioacoustics', pitch: 240,
+      title: 'A closer look',
+      subtitle: 'Follow the outline of the model. Its motion is exaggerated to make small changes easier to see.',
       durationMs: 14000,
     },
     {
-      id: 'cancer-therapy',
-      chapterNumber: 4,
-      title: 'Targeted Ultrasound & Wave Cancellation',
-      badge: 'TARGETED THERAPY',
-      subtitle: 'Resonant frequencies target tumor membranes while 180° phase cancellation protects surrounding healthy tissue.',
+      id: 'cancer-therapy', chapterNumber: 4, mode: 'therapy', badge: 'Sound therapy', pitch: 118,
+      title: 'Overlapping waves',
+      subtitle: 'The bright and dark bands illustrate where waves reinforce or cancel each other.',
       durationMs: 16000,
     },
     {
-      id: 'voice-biometrics',
-      chapterNumber: 5,
-      title: 'Voice Analysis & Acoustic Balancing',
-      badge: 'VOICE LAB',
-      subtitle: 'Precision pitch and vocal stability analysis generate tailored harmonic balancing tones.',
+      id: 'voice-biometrics', chapterNumber: 5, mode: 'voice', badge: 'Voice studio', pitch: 220,
+      title: 'The shape of a voice',
+      subtitle: 'The voice model uses a sample profile. Your microphone stays off during the tour.',
       durationMs: 14000,
     },
     {
-      id: 'nobel-mechanogenomics',
-      chapterNumber: 6,
-      title: 'Sound Waves & Gene Activation',
-      badge: 'GENE REGULATION',
-      subtitle: 'Gentle sound pressure stretches the cell nucleus, opening pores to activate tumor-fighting defense genes.',
+      id: 'nobel-mechanogenomics', chapterNumber: 6, mode: 'nobel', badge: 'Research concepts', pitch: 432,
+      title: 'Inside the model',
+      subtitle: 'Follow the strands inside the sphere. The colors help distinguish overlapping layers.',
       durationMs: 16000,
     },
     {
-      id: 'nobel-viral-senolytic',
-      chapterNumber: 7,
-      title: 'Resonant Disruption & Tissue Health',
-      badge: 'TISSUE HEALTH',
-      subtitle: 'Resonant frequencies break down viral shells and clear aging cells while preserving healthy tissue.',
+      id: 'nobel-viral-senolytic', chapterNumber: 7, mode: 'nobel', badge: 'Research concepts', pitch: 185,
+      title: 'A faceted surface',
+      subtitle: 'Compare the flat faces of this shell with the fluid shape in Music Studio. Drag to see another angle.',
       durationMs: 16000,
     },
   ];
@@ -88,157 +66,108 @@ export class PresentationTourEngine {
     private onModeChangeCallback: (mode: EngineMode) => void
   ) {}
 
-  public startTour() {
+  public startTour(): void {
+    if (this.isRunning) return;
     this.isRunning = true;
     this.isPaused = false;
     this.currentStepIndex = 0;
-    this.visualizer.setCameraMode('autocam');
     this.hud.setVisible(true);
-    this.attachKeyboardListener();
+    window.addEventListener('keydown', this.handleKey);
+    document.addEventListener('visibilitychange', this.pauseWhenHidden);
     this.executeCurrentStep();
   }
 
-  public stopTour() {
+  public stopTour(): void {
+    if (!this.isRunning) return;
     this.isRunning = false;
-    this.isPaused = false;
-    if (this.timerHandle) clearTimeout(this.timerHandle);
-    this.detachKeyboardListener();
-    this.hud.setVisible(false);
+    this.resumeAudio = undefined;
+    window.clearTimeout(this.timer);
+    window.removeEventListener('keydown', this.handleKey);
+    document.removeEventListener('visibilitychange', this.pauseWhenHidden);
     this.audioEngine.stopAll();
+    this.hud.setVisible(false);
   }
 
-  public getIsRunning(): boolean {
-    return this.isRunning;
+  public getIsRunning(): boolean { return this.isRunning; }
+
+  public nextStep(): void {
+    if (!this.isRunning) return;
+    if (++this.currentStepIndex === PresentationTourEngine.TOUR_STEPS.length) this.stopTour();
+    else this.executeCurrentStep();
   }
 
-  public nextStep() {
-    if (this.currentStepIndex < PresentationTourEngine.TOUR_STEPS.length - 1) {
-      this.currentStepIndex++;
-      this.executeCurrentStep();
-    } else {
-      this.stopTour();
-    }
+  public prevStep(): void {
+    if (!this.isRunning || !this.currentStepIndex) return;
+    this.currentStepIndex--;
+    this.executeCurrentStep();
   }
 
-  public prevStep() {
-    if (this.currentStepIndex > 0) {
-      this.currentStepIndex--;
-      this.executeCurrentStep();
-    }
-  }
-
-  public togglePause() {
+  public togglePause(): void {
+    if (!this.isRunning) return;
     this.isPaused = !this.isPaused;
-    if (!this.isPaused) {
+    this.hud.setPaused(this.isPaused);
+    if (this.isPaused) {
+      window.clearTimeout(this.timer);
+      this.remainingMs = Math.max(0, this.deadline - performance.now());
+      if (this.audioEngine.getIsPlaying()) {
+        this.audioEngine.togglePlayPause();
+        this.resumeAudio = () => this.audioEngine.togglePlayPause();
+      }
+    } else {
+      if (!this.audioEngine.getIsPlaying()) this.resumeAudio?.();
+      this.resumeAudio = undefined;
       this.scheduleNextStep();
-    } else if (this.timerHandle) {
-      clearTimeout(this.timerHandle);
     }
   }
 
-  private attachKeyboardListener() {
-    if (this.keydownListener || typeof window === 'undefined') return;
-    this.keydownListener = (e: KeyboardEvent) => {
-      if (!this.isRunning) return;
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+  private pauseWhenHidden = (): void => {
+    if (document.hidden && !this.isPaused) this.togglePause();
+  };
 
-      if (e.key === ' ' || e.code === 'Space') {
-        e.preventDefault();
-        this.togglePause();
-      } else if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        this.nextStep();
-      } else if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        this.prevStep();
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        this.stopTour();
-      }
+  private handleKey = (e: KeyboardEvent): void => {
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
+    const target = e.target instanceof Element ? e.target : null;
+    if (target?.closest('dialog,[role="menu"]')) return;
+    if (e.key === 'Escape') this.stopTour();
+    else if (target?.closest('input,textarea,select,[contenteditable]')) return;
+    else if (e.key === 'ArrowLeft') this.prevStep();
+    else if (e.key === 'ArrowRight') this.nextStep();
+    else if ((e.code === 'Space' || e.key === ' ') && !target?.closest('button,a,summary')) this.togglePause();
+    else return;
+    e.preventDefault();
+  };
+
+  private executeCurrentStep(): void {
+    window.clearTimeout(this.timer);
+    const steps = PresentationTourEngine.TOUR_STEPS;
+    const step = steps[this.currentStepIndex];
+    if (step.mode === 'nobel') {
+      this.visualizer.nobelDiscoveryLab.setFrontier(step.id === 'nobel-mechanogenomics' ? 'mechanogenomics' : 'viral-shatter');
+    }
+    // The studio switch stops the outgoing source and mounts the correct scene.
+    this.onModeChangeCallback(step.mode);
+    if (step.mode === 'frequency') {
+      window.dispatchEvent(new CustomEvent('frequency-changed', {
+        detail: { frequency: step.pitch, source: 'tour' },
+      }));
+    }
+    this.hud.renderStep(step, steps.length);
+    this.remainingMs = step.durationMs;
+    const play = () => {
+      if (step.pitch) this.audioEngine.playFrequency(step.pitch);
+      else this.audioEngine.playDemoTrack('cosmic-odyssey');
     };
-    window.addEventListener('keydown', this.keydownListener);
-  }
-
-  private detachKeyboardListener() {
-    if (this.keydownListener && typeof window !== 'undefined') {
-      window.removeEventListener('keydown', this.keydownListener);
-      this.keydownListener = null;
-    }
-  }
-
-  private executeCurrentStep() {
-    if (this.timerHandle) clearTimeout(this.timerHandle);
-    const step = PresentationTourEngine.TOUR_STEPS[this.currentStepIndex];
-    this.hud.renderStep(step, PresentationTourEngine.TOUR_STEPS.length);
-
-    // Apply scene-specific visual and audio configurations
-    switch (step.id) {
-      case 'music-space':
-        this.onModeChangeCallback('music');
-        this.visualizer.setStyle('cymatics');
-        this.audioEngine.playDemoTrack('cosmic-odyssey');
-        break;
-
-      case 'cymatics-lab':
-        this.onModeChangeCallback('frequency');
-        this.visualizer.setStyle('cymatics');
-        this.visualizer.volumetricChladni.setModes(2, 2, 2);
-        this.audioEngine.playFrequency(118);
-        break;
-
-      case 'bio-acoustics':
-        this.onModeChangeCallback('bio');
-        this.visualizer.setStyle('bio-acoustics');
-        this.audioEngine.playFrequency(240);
-        break;
-
-      case 'cancer-therapy':
-        this.onModeChangeCallback('therapy');
-        this.visualizer.setStyle('therapy-lab');
-        this.visualizer.acousticTherapyLab.setState({
-          frequencyHz: 118,
-          phaseDegrees: 180,
-          acousticPower: 1.0,
-          isAntiPhaseActive: true,
-          isHeterodyneActive: true,
-        });
-        this.audioEngine.setTherapyAudioState(118, 180, 1.0, true, true);
-        break;
-
-      case 'voice-biometrics':
-        this.onModeChangeCallback('voice');
-        this.visualizer.setStyle('voice-biometrics');
-        this.audioEngine.playFrequency(220);
-        break;
-
-      case 'nobel-mechanogenomics':
-        this.onModeChangeCallback('nobel');
-        this.visualizer.setStyle('nobel-lab');
-        this.visualizer.nobelDiscoveryLab.setFrontier('mechanogenomics');
-        this.visualizer.nobelDiscoveryLab.state.isP53TranscriptionActive = true;
-        this.audioEngine.playFrequency(432);
-        break;
-
-      case 'nobel-viral-senolytic':
-        this.onModeChangeCallback('nobel');
-        this.visualizer.setStyle('nobel-lab');
-        this.visualizer.nobelDiscoveryLab.setFrontier('viral-shatter');
-        this.visualizer.nobelDiscoveryLab.state.isLambResonanceLocked = true;
-        this.audioEngine.playFrequency(185);
-        break;
-    }
-
-    if (!this.isPaused) {
+    if (this.isPaused) {
+      // Back and Next still change the visual, but don't restart a paused tour.
+      this.resumeAudio = play;
+    } else {
+      play();
       this.scheduleNextStep();
     }
   }
 
-  private scheduleNextStep() {
-    const step = PresentationTourEngine.TOUR_STEPS[this.currentStepIndex];
-    this.timerHandle = setTimeout(() => {
-      if (this.isRunning && !this.isPaused) {
-        this.nextStep();
-      }
-    }, step.durationMs);
+  private scheduleNextStep(): void {
+    this.deadline = performance.now() + this.remainingMs;
+    this.timer = window.setTimeout(() => this.nextStep(), this.remainingMs);
   }
 }

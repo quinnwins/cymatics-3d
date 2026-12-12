@@ -11,7 +11,7 @@ export class SpatialPressureVolume {
   public readonly group = new THREE.Group();
   public readonly mesh: THREE.Mesh;
   public readonly texture: THREE.Data3DTexture;
-  private readonly encoded = new Uint16Array(this.size ** 3);
+  private readonly encoded = new Uint16Array(this.size ** 3 * 4);
   private readonly material: THREE.ShaderMaterial;
   private lastSample = -Infinity;
   public sampleCount = 0;
@@ -20,7 +20,7 @@ export class SpatialPressureVolume {
 
   constructor(palette: PalettePreset) {
     this.texture = new THREE.Data3DTexture(this.encoded, this.size, this.size, this.size);
-    this.texture.format = THREE.RedFormat;
+    this.texture.format = THREE.RGBAFormat;
     this.texture.type = THREE.HalfFloatType;
     this.texture.minFilter = this.texture.magFilter = THREE.LinearFilter;
     this.texture.unpackAlignment = 1;
@@ -41,9 +41,9 @@ export class SpatialPressureVolume {
         uniform sampler3D uField;
         uniform vec3 uCamera, uAccent, uCore;
         uniform float uSize;
-        float energy(vec3 p) {
+        vec4 field(vec3 p) {
           vec3 uvw = (p * 0.5 + 0.5) * (1.0 - 1.0 / uSize) + 0.5 / uSize;
-          return max(0.0, texture(uField, uvw).r);
+          return texture(uField, uvw);
         }
         void main() {
           vec3 rd = normalize(vLocal - uCamera);
@@ -58,16 +58,12 @@ export class SpatialPressureVolume {
           vec3 light = vec3(0.0);
           for (int i = 0; i < 96; i++) {
             vec3 p = uCamera + rd * (nearT + (float(i) + 0.5) * stepSize);
-            float e = energy(p);
+            vec4 voxel = field(p);
             // Fixed relative threshold: persistently quiet regions are luminous.
             // It is not retuned to force nodes to remain visible as they move.
-            float density = exp(-e / 0.020);
+            float density = exp(-voxel.r / 0.020);
             if (density > 0.005) {
-              float eps = 2.0 / uSize;
-              vec3 gradient = vec3(
-                energy(p + vec3(eps,0,0)) - energy(p - vec3(eps,0,0)),
-                energy(p + vec3(0,eps,0)) - energy(p - vec3(0,eps,0)),
-                energy(p + vec3(0,0,eps)) - energy(p - vec3(0,0,eps)));
+              vec3 gradient = voxel.gba;
               vec3 normal = gradient / max(length(gradient), 1e-6);
               float rim = pow(1.0 - abs(dot(normal, rd)), 2.0);
               vec3 color = mix(uCore, uAccent, 0.30 + rim * 0.55);
@@ -84,6 +80,7 @@ export class SpatialPressureVolume {
       transparent: true, depthWrite: false, side: THREE.BackSide,
     });
     this.mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), this.material);
+    this.mesh.visible = false;
     this.group.add(this.mesh);
     this.group.position.y = 0.45;
     this.group.visible = false;
@@ -103,12 +100,31 @@ export class SpatialPressureVolume {
       this.sampleCount++;
       changed = true;
     }
-    if (changed) {
-      for (let i = 0; i < this.encoded.length; i++) this.encoded[i] = THREE.DataUtils.toHalfFloat(this.average.meanSquare[i]);
-      this.texture.needsUpdate = true;
-    }
-    this.mesh.visible = this.average.coverageSeconds > 0;
+    if (changed) this.uploadField();
+    this.mesh.visible = true;
     this.syncCamera(camera);
+  }
+
+  // R stores the same mean square as before. Compute central differences
+  // once per voxel instead of fetching six neighbors at every ray step.
+  // Clamp at the faces, and interpolate the raw gradient before normalizing.
+  private uploadField(): void {
+    const { encoded, size } = this;
+    const { meanSquare: e } = this.average;
+    const slice = size * size;
+    const half = THREE.DataUtils.toHalfFloat;
+    let i = 0;
+    for (let z = 0; z < size; z++) {
+      for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++, i++) {
+          encoded[4 * i] = half(e[i]);
+          encoded[4 * i + 1] = half(e[x < size - 1 ? i + 1 : i] - e[x > 0 ? i - 1 : i]);
+          encoded[4 * i + 2] = half(e[y < size - 1 ? i + size : i] - e[y > 0 ? i - size : i]);
+          encoded[4 * i + 3] = half(e[z < size - 1 ? i + slice : i] - e[z > 0 ? i - slice : i]);
+        }
+      }
+    }
+    this.texture.needsUpdate = true;
   }
 
   public syncCamera(camera: THREE.Camera): void {
@@ -122,6 +138,10 @@ export class SpatialPressureVolume {
     this.material.uniforms.uCore.value.copy(palette.coreGlow);
   }
 
-  public reset(): void { this.average.reset(); this.lastSample = -Infinity; }
+  public reset(): void {
+    this.average.reset();
+    this.lastSample = -Infinity;
+    this.mesh.visible = false;
+  }
   public dispose(): void { this.texture.dispose(); this.material.dispose(); this.mesh.geometry.dispose(); }
 }

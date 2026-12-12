@@ -69,10 +69,6 @@ uniform float uGorkovStrength;
 uniform float uStokesDrag;
 uniform float uBrownianMotion;
 
-uniform vec3 uPaletteA;
-uniform vec3 uPaletteB;
-uniform vec3 uPaletteC;
-uniform vec3 uPaletteD;
 uniform vec3 uCoreGlow;
 uniform vec3 uAccent;
 
@@ -97,58 +93,71 @@ float evalCylindricalPressure(vec3 p, vec3 nml, float L) {
     float ky = (l * PI) / (2.0 * L);
 
     float bessel = evalBesselJ(m, k * r);
-    float angular = cos(m * theta);
+    float angular = angularMode(theta, m, 0.0);
     float axial = cos(ky * p.y);
 
     return bessel * angular * axial;
 }
 
-// 3D Spherical Field with Spherical Harmonics L0-L3 & Radial Bessel Waves with exact root
-float evalSphericalPressure(vec3 p, vec3 nml, float L) {
+// The spherical trap needs both pressure and its gradient at each of the two
+// projection steps. Differentiate once instead of sampling six more positions.
+vec3 evalSphericalGradAndPressure(vec3 p, vec3 nml, float L, out float pressure) {
     float r = length(p);
-    if (r < 1e-5) return 1.0;
+    if (r < 1e-5) {
+        pressure = 1.0;
+        return vec3(0.0);
+    }
     vec3 n = p / r;
-    
-    vec4 sh01 = evalSH_L0_L1(n);
-    float sh2[5]; evalSH_L2(n, sh2);
-    float sh3[7]; evalSH_L3(n, sh3);
+    float k = (uSphericalRoot > 0.0 ? uSphericalRoot : PI * (nml.x + 0.5)) / L;
+    vec4 u = (k * r) * vec4(1.0, nml.yz / max(nml.x, 1.0), 0.8);
+    vec4 j = vec4(sphericalBessel_j0(u.x), sphericalBessel_j1(u.y),
+                  sphericalBessel_j2(u.z), sphericalBessel_j3(u.w));
+    // r * d/dr j_l(k*r), via https://dlmf.nist.gov/10.51.E2
+    vec4 dj = u * vec4(-sphericalBessel_j1(u.x), sphericalBessel_j0(u.y),
+                       sphericalBessel_j1(u.z), sphericalBessel_j2(u.w))
+              - vec4(0.0, 2.0, 3.0, 4.0) * j;
 
-    float u = (uSphericalRoot > 0.0 ? uSphericalRoot * r : 3.14159265 * (nml.x + 0.5) * r) / L;
-    float j0 = sphericalBessel_j0(u);
-    float j1 = sphericalBessel_j1(u * (nml.y / max(nml.x, 1.0)));
-    float j2 = sphericalBessel_j2(u * (nml.z / max(nml.x, 1.0)));
-    float j3 = sphericalBessel_j3(u * 0.8);
+    // Real spherical harmonics L0-L3. Keep the normalization factors
+    // shared between each polynomial and its directional derivatives.
+    const float A = 1.0925484305920792;
+    const float B = 0.3153915652525200 * 0.8;
+    const float C = 0.5900435899266435;
+    const float D = 0.3731763325901154;
+    float x = n.x, y = n.y, z = n.z;
+    float xx = x * x, yy = y * y, zz = z * z;
+    float tx = 2.0 * nml.y * x, tz = 2.0 * nml.z * z;
+    float cx = cos(tx), sz = sin(tz);
+    vec3 dipole = 0.4886025119029199 * vec3(cos(uTime * 2.0), sin(uTime * 2.4), 0.0);
+    vec4 harmonics = vec4(
+        0.28209479177387814 * 2.5,
+        dot(n, dipole),
+        A * (x * y * cx + 0.5 * (xx - yy)) + B * (3.0 * zz - 1.0),
+        C * (y * (3.0 * xx - yy) + x * (xx - 3.0 * yy)) + D * z * (5.0 * zz - 3.0) * sz
+    );
+    vec4 weights = vec4(0.7, 0.6, 0.5, 0.4) + uBandEnergies * vec4(2.2, 1.8, 1.5, 1.2);
+    vec4 amplitude = weights * j;
+    float falloff = 1.0 / (1.0 + 0.08 * r);
+    pressure = dot(amplitude, harmonics) * falloff;
 
-    float mode0 = (0.7 + uBandEnergies.x * 2.2) * j0 * sh01.x * 2.5;
-    float mode1 = (0.6 + uBandEnergies.y * 1.8) * j1 * (sh01.y * sin(uTime * 2.4) + sh01.w * cos(uTime * 2.0));
-    float mode2 = (0.5 + uBandEnergies.z * 1.5) * j2 * (sh2[0] * cos(nml.y * n.x * 2.0) + sh2[2] * 0.8 + sh2[4]);
-    float mode3 = (0.4 + uBandEnergies.w * 1.2) * j3 * (sh3[0] + sh3[3] * sin(nml.z * n.z * 2.0) + sh3[6]);
-
-    return (mode0 + mode1 + mode2 + mode3) * (1.0 / (1.0 + 0.08 * r));
+    // Gradients of the angular terms with respect to the unit direction n.
+    vec3 d2 = vec3(A * (y * (cx - tx * sin(tx)) + x), A * (x * cx - y), B * 6.0 * z);
+    vec3 d3 = vec3(3.0 * C * (xx - yy + 2.0 * x * y), 3.0 * C * (xx - yy - 2.0 * x * y),
+                   D * ((15.0 * zz - 3.0) * sz + (5.0 * zz - 3.0) * tz * cos(tz)));
+    vec3 angular = amplitude.y * dipole + amplitude.z * d2 + amplitude.w * d3;
+    float radial = dot(weights * dj, harmonics) - 0.08 * r * pressure;
+    // dn/dp projects the angular gradient onto the tangent plane and divides by r.
+    return (angular + n * (radial - dot(n, angular))) * (falloff / r);
 }
 
-// Unified Chamber Pressure Evaluator
-float evalChamberPressure(vec3 p, vec3 nml, float L, int chamberType) {
-    if (chamberType == 1) {
-        return evalCylindricalPressure(p, nml, L);
-    } else if (chamberType == 2) {
-        return evalSphericalPressure(p, nml, L);
-    }
-    float pDirect = 0.0;
-    evalCartesianGradAndPressure(p, nml, L, pDirect);
-    return pDirect;
-}
-
-// 3D Spatial Gradient (single-pass analytical in Cartesian, finite differences in Cyl/Sph)
 vec3 evalPressureGradient(vec3 p, vec3 nml, float L, int chamberType, out float pressure) {
-    if (chamberType == 0) {
-        return evalCartesianGradAndPressure(p, nml, L, pressure);
-    }
-    pressure = evalChamberPressure(p, nml, L, chamberType);
+    if (chamberType == 2) return evalSphericalGradAndPressure(p, nml, L, pressure);
+    if (chamberType != 1) return evalCartesianGradAndPressure(p, nml, L, pressure);
+    pressure = evalCylindricalPressure(p, nml, L);
     float eps = clamp(0.006 * L, 0.001, 0.012);
-    float dx = evalChamberPressure(p + vec3(eps, 0.0, 0.0), nml, L, chamberType) - evalChamberPressure(p - vec3(eps, 0.0, 0.0), nml, L, chamberType);
-    float dy = evalChamberPressure(p + vec3(0.0, eps, 0.0), nml, L, chamberType) - evalChamberPressure(p - vec3(0.0, eps, 0.0), nml, L, chamberType);
-    float dz = evalChamberPressure(p + vec3(0.0, 0.0, eps), nml, L, chamberType) - evalChamberPressure(p - vec3(0.0, 0.0, eps), nml, L, chamberType);
+    vec3 d = vec3(eps, 0.0, 0.0);
+    float dx = evalCylindricalPressure(p + d.xyz, nml, L) - evalCylindricalPressure(p - d.xyz, nml, L);
+    float dy = evalCylindricalPressure(p + d.yxz, nml, L) - evalCylindricalPressure(p - d.yxz, nml, L);
+    float dz = evalCylindricalPressure(p + d.yzx, nml, L) - evalCylindricalPressure(p - d.yzx, nml, L);
     return vec3(dx, dy, dz) / (2.0 * eps);
 }
 
@@ -205,11 +214,13 @@ void main() {
         p0.y = clamp(p0.y, -L * 0.95, L * 0.95);
     } else if (uChamberType == 2) {
         // Uniform 3D sphere volume distribution (r proportional to u^(1/3))
-        float rTot = length(p0);
-        vec3 dir = rTot > 1e-5 ? p0 / rTot : vec3(0.0, 1.0, 0.0);
-        float seedVal = clamp(aParticleSeed, 0.0001, 1.0);
-        float mappedRadius = (L * 0.95) * pow(seedVal, 1.0 / 3.0);
-        p0 = dir * mappedRadius;
+        // Uniform height and azimuth on the unit sphere avoid concentrations
+        // along the diagonals of the original Cartesian sampling volume.
+        vec3 samplePos = clamp(position / (L * 0.95), -1.0, 1.0);
+        float latitude = sqrt(max(0.0, 1.0 - samplePos.y * samplePos.y));
+        float phi = PI * samplePos.x;
+        vec3 dir = vec3(latitude * cos(phi), samplePos.y, latitude * sin(phi));
+        p0 = dir * (L * 0.95) * pow(0.5 + 0.5 * samplePos.z, 1.0 / 3.0);
     }
 
     float pressure = 0.0;
@@ -238,7 +249,7 @@ void main() {
     float g2Sq = dot(g2, g2);
     vec3 normG2 = g2Sq > 1e-4 ? g2 / sqrt(g2Sq) : vec3(0.0);
     float refineFactor = uSimMode == 1 ? 0.98 : 0.85;
-    trappedPos = trappedPos - (p2 * g2) / (g2Sq + 0.04) * (trapAmount * refineFactor);
+    trappedPos = trappedPos - contrastSign * (p2 * g2) / (g2Sq + 0.04) * (trapAmount * refineFactor);
 
     // 2. Continuous 3D Rayleigh In-Plane Streaming Flow (confined strictly to the nodal sheet)
     float audioScale = 0.85 + uBandEnergies.x * 2.2 + uBandEnergies.y * 1.5;
@@ -254,7 +265,7 @@ void main() {
     vec3 vTangent = vRayleigh - normG2 * dot(vRayleigh, normG2);
 
     float streamDamping = clamp(1.2 / max(0.4, uStokesDrag), 0.3, 2.5);
-    float streamPhase = uTime * (1.2 * audioScale) + aParticlePhase * 6.28318;
+    float streamPhase = uTime * 1.2 + aParticlePhase * TWO_PI;
     vec3 streamingDisp = vTangent * (0.24 * sin(streamPhase) * audioScale * streamDamping);
 
     // 3. In-Plane Beat Jitter (confined strictly to the tangent plane of the nodal sheet)
@@ -271,7 +282,7 @@ void main() {
     float rDrop = length(currentPos);
     if (rDrop < 1.35 && rDrop > 1e-4) {
         vec3 nDrop = currentPos / rDrop;
-        float repel = smoothstep(1.35, 0.90, rDrop);
+        float repel = 1.0 - smoothstep(0.90, 1.35, rDrop);
         currentPos += nDrop * (repel * 0.35);
     }
 
@@ -344,15 +355,14 @@ void main() {
     float excitation = clamp(speed * 3.0 + abs(pressure) * 1.2 + uBandEnergies.x * 1.5 + shockDisp * 1.5, 0.0, 3.0);
     vIntensity = excitation;
 
-    float colorPhase = length(currentPos) * 0.12 + speed * 0.20 - uTime * 0.04 + aParticleSeed * 0.2;
-    vec3 palColor = oklabCosinePalette(colorPhase, uPaletteA, uPaletteB, uPaletteC, uPaletteD);
-
-    vec3 finalColor = palColor * (0.85 + 0.30 * excitation);
-    finalColor += uCoreGlow * (excitation * 0.30);
-    finalColor += uAccent * (clamp(speed * 0.25, 0.0, 0.6));
-
-    // Refined translucent opacity for ultra-dense 262k particle planar sheets
-    float alpha = clamp(0.045 + excitation * 0.055, 0.025, 0.12);
+    // Accentuate bands of similar displacement without moving the acoustic nodes.
+    float contours = currentPos.y * 4.7 + dot(normG2, vRayleigh) * 0.7 + pressure * 2.0;
+    float ribbon = pow(0.5 + 0.5 * cos(TWO_PI * contours), 5.0);
+    float gradient = smoothstep(-1.5, 1.5, currentPos.y - 0.6 * currentPos.x + 0.55 * pressure);
+    vec3 hue = mix(uCoreGlow, uAccent, gradient);
+    float highlight = smoothstep(0.94, 1.0, aParticleSeed);
+    vec3 finalColor = hue * (0.75 + 1.4 * ribbon + excitation * 0.30) + highlight * 0.55;
+    float alpha = 0.048 + 0.035 * min(excitation, 1.0) + 0.13 * ribbon + 0.28 * highlight;
     vColor = vec4(finalColor, alpha);
 
     // Camera Transform
@@ -363,8 +373,8 @@ void main() {
     vDepthFade = smoothstep(0.3, 1.2, zDist);
 
     // Crisp point size calibrated for 262k particles
-    float pSize = (0.50 + excitation * 0.30) * uParticleScale * (28.0 / max(zDist, 0.25));
-    gl_PointSize = clamp(pSize, 0.8, 2.8);
+    float pSize = (0.48 + highlight * 0.35 + min(excitation, 1.0) * 0.12) * uParticleScale * (25.0 / zDist);
+    gl_PointSize = clamp(pSize, 0.9, 5.0);
 }
 `;
 
@@ -479,10 +489,6 @@ export class GpuAcousticParticles {
             new THREE.Vector4(0, 0, 7.5, 0),
           ],
         },
-        uPaletteA: { value: initialPalette.a.clone() },
-        uPaletteB: { value: initialPalette.b.clone() },
-        uPaletteC: { value: initialPalette.c.clone() },
-        uPaletteD: { value: initialPalette.d.clone() },
         uCoreGlow: { value: initialPalette.coreGlow.clone() },
         uAccent: { value: initialPalette.accent.clone() },
       },
@@ -742,10 +748,6 @@ export class GpuAcousticParticles {
 
   public setPalette(palette: PalettePreset): void {
     const u = this.renderMaterial.uniforms;
-    u.uPaletteA.value.copy(palette.a);
-    u.uPaletteB.value.copy(palette.b);
-    u.uPaletteC.value.copy(palette.c);
-    u.uPaletteD.value.copy(palette.d);
     u.uCoreGlow.value.copy(palette.coreGlow);
     u.uAccent.value.copy(palette.accent);
   }

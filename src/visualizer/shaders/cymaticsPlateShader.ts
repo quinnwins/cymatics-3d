@@ -12,8 +12,17 @@
 
 import { CYMATICS_CORE_GLSL } from './cymaticsCore';
 
+// All plate terms are even in angle. Computing only [0, pi] keeps the
+// centre row continuous, including the two signed zeros along the x axis.
+const PLATE_ANGLE = `
+float plateAngle(vec2 p, float radius) {
+    return acos(clamp(p.x / max(0.00001, radius), -1.0, 1.0));
+}
+`;
+
 export const CYMATICS_PLATE_VERTEX_SHADER = `
 ${CYMATICS_CORE_GLSL}
+${PLATE_ANGLE}
 
 uniform float uTime;
 uniform vec3 uModes;               // (n, m, l) modal frequencies
@@ -26,19 +35,16 @@ uniform vec2 uHighEnergies;        // x=HighMid, y=High
 uniform float uPlateSize;          // Spatial diameter of plate
 
 varying vec2 vLocalPos;
-varying vec3 vWorldPos;
 varying vec3 vNormal;
 varying vec3 vViewPosition;
 varying float vModalValue;
-varying float vDisplacement;
-varying float vNodalSharpness;
 
 void main() {
     // Unrotated PlaneGeometry has local x in [-W/2, W/2] and y in [-H/2, H/2]
     vec2 p = position.xy / (uPlateSize * 0.5);
     vLocalPos = p;
     float r = length(p);
-    float theta = atan(p.y, p.x);
+    float theta = plateAngle(p, r);
 
     // Dynamic modal wave indices
     float nMode = max(1.0, uModes.x);
@@ -55,9 +61,9 @@ void main() {
 
     // 2. Circular Bessel Cymatics Plate Equation:
     float besselArg1 = nMode * PI * r * 1.6;
-    float bessel1 = evalBesselJ(mMode, besselArg1) * cos(mMode * theta);
+    float bessel1 = evalBesselJ(mMode, besselArg1) * angularMode(theta, mMode, 0.0);
     float besselArg2 = (nMode + 1.0) * PI * r * 2.0;
-    float bessel2 = evalBesselJ(max(0.0, mMode - 1.0), besselArg2) * cos((mMode + 1.0) * theta);
+    float bessel2 = evalBesselJ(max(0.0, mMode - 1.0), besselArg2) * angularMode(theta, mMode + 1.0, 0.0);
     float chladniCircle = bessel1 * 0.8 + bessel2 * 0.2;
 
     // Blend between Square Chladni Plate and Circular Cymatics Plate
@@ -78,10 +84,8 @@ void main() {
     // Damping-controlled boundary attenuation
     float edgeDist = mix(max(abs(p.x), abs(p.y)), r, uChamberType);
     float dampingWidth = clamp(1.0 - uWaveDamping * 1.2, 0.75, 0.98);
-    float edgeDamping = smoothstep(1.01, dampingWidth, edgeDist);
+    float edgeDamping = 1.0 - smoothstep(dampingWidth, 1.01, edgeDist);
     dispZ *= edgeDamping;
-    vDisplacement = dispZ;
-    vNodalSharpness = edgeDamping;
 
     // Displace vertex along local Z (which points UP in world Y after mesh rotation)
     vec3 displacedPos = position + vec3(0.0, 0.0, dispZ);
@@ -96,8 +100,6 @@ void main() {
     vec3 perturbedNormal = normalize(vec3(-dP_dx * dispZ * 2.5, -dP_dy * dispZ * 2.5, 1.0));
     vNormal = normalize(normalMatrix * perturbedNormal);
 
-    vec4 worldPos4 = modelMatrix * vec4(displacedPos, 1.0);
-    vWorldPos = worldPos4.xyz;
     
     vec4 mvPosition = modelViewMatrix * vec4(displacedPos, 1.0);
     vViewPosition = -mvPosition.xyz;
@@ -116,20 +118,13 @@ uniform vec4 uBandEnergies;
 uniform vec2 uHighEnergies;
 
 // Palette & Radiant Colors
-uniform vec3 uPaletteA;
-uniform vec3 uPaletteB;
-uniform vec3 uPaletteC;
-uniform vec3 uPaletteD;
 uniform vec3 uCoreGlow;
 uniform vec3 uAccent;
 
 varying vec2 vLocalPos;
-varying vec3 vWorldPos;
 varying vec3 vNormal;
 varying vec3 vViewPosition;
 varying float vModalValue;
-varying float vDisplacement;
-varying float vNodalSharpness;
 
 // Hash functions for multi-scale procedural sand grain micro-texture
 float hash21(vec2 p) {
@@ -163,8 +158,8 @@ void main() {
     // 1. Dark Anodized Carbon-Steel Acoustic Base Plate (High Contrast)
     // ========================================================================
     // Sleek, deep obsidian metal plate with subtle brushed concentric finish
-    vec3 metalPlate = vec3(0.012, 0.014, 0.018);
-    float latheTexture = sin(r * 180.0) * 0.015;
+    vec3 metalPlate = vec3(0.004, 0.008, 0.016);
+    float latheTexture = sin(r * 180.0) * 0.003;
     metalPlate += latheTexture;
 
     // ========================================================================
@@ -174,25 +169,23 @@ void main() {
     
     // Anti-aliased nodal curve sharpness using screen-space derivatives
     float dP_screen = nodalDist / (fwidth(vModalValue) * 1.75 + 0.0008);
-    float nodalCore = smoothstep(1.0, 0.0, dP_screen);
-    float nodalGlowZone = exp(-nodalDist * 16.0);
+    float nodalCore = 1.0 - smoothstep(0.0, 1.0, dP_screen);
+    float nodalGlowZone = exp(-nodalDist * 29.0);
 
     // Sand grain texture specifically on the nodal lines
     float grain = sandNoise(p);
     float sandCoverage = smoothstep(0.18, 0.90, nodalGlowZone * (0.5 + grain * 0.9));
 
     // ========================================================================
-    // 3. OKLab Palette Theming & Vibrant Sand Color
+    // 3. Sand and nodal color
     // ========================================================================
-    float tPal = clamp(r * 0.35 + nodalDist * 0.4, 0.0, 1.0);
-    vec3 paletteColor = oklabCosinePalette(tPal, uPaletteA, uPaletteB, uPaletteC, uPaletteD);
 
     // High-contrast luminous quartz sand grains
-    vec3 sandGrainColor = mix(vec3(0.95, 0.97, 1.0), uAccent * 0.85, 0.35);
+    vec3 sandGrainColor = mix(uCoreGlow, uAccent, 0.70) * (0.24 + 0.64 * grain);
     
     // Radiant neon core strictly along the nodal line center
     float bassAgitation = uBandEnergies.x * 1.8 + uBandEnergies.y * 1.2;
-    vec3 nodalLight = appleRadiantGlow(paletteColor, nodalCore * (1.8 + bassAgitation * 1.2), 0.85);
+    vec3 nodalLight = mix(uCoreGlow, uAccent, r) * (1.2 + bassAgitation);
 
     // ========================================================================
     // 4. Studio Specular Highlights on Dark Metal
@@ -210,7 +203,7 @@ void main() {
     // ========================================================================
     // 5. Center Acoustic Exciter Standoff & Subtle Dark Bevel Rim
     // ========================================================================
-    float centerExciter = smoothstep(0.07, 0.035, r);
+    float centerExciter = 1.0 - smoothstep(0.035, 0.07, r);
     vec3 exciterColor = mix(vec3(0.08, 0.10, 0.14), uAccent * 1.8, 0.4 + bassAgitation * 0.25);
 
     // Crisp, subtle rim bevel (clean dark border, zero blown-out glow)
@@ -237,7 +230,7 @@ void main() {
     finalColor += uCoreGlow * (fresnel * 0.15);
 
     // Anti-aliased outer edge opacity
-    float alpha = smoothstep(1.005, 0.988, edgeDist);
+    float alpha = 1.0 - smoothstep(0.988, 1.005, edgeDist);
 
     gl_FragColor = vec4(finalColor, alpha);
 }
@@ -245,6 +238,7 @@ void main() {
 
 export const PLATE_DUST_VERTEX_SHADER = `
 ${CYMATICS_CORE_GLSL}
+${PLATE_ANGLE}
 
 uniform float uTime;
 uniform vec3 uModes;
@@ -257,10 +251,6 @@ uniform vec2 uHighEnergies;
 uniform float uParticleScale;
 uniform float uPlateSize;
 
-uniform vec3 uPaletteA;
-uniform vec3 uPaletteB;
-uniform vec3 uPaletteC;
-uniform vec3 uPaletteD;
 uniform vec3 uCoreGlow;
 uniform vec3 uAccent;
 
@@ -275,7 +265,7 @@ void main() {
     vec3 p0 = position;
     vec2 p = p0.xz / (uPlateSize * 0.5);
     float r = length(p);
-    float theta = atan(p.y, p.x);
+    float theta = plateAngle(p, r);
 
     float nMode = max(1.0, uModes.x);
     float mMode = max(1.0, uModes.y);
@@ -288,9 +278,9 @@ void main() {
     float chladniSquare = chladni1 * 0.75 + chladni2 * 0.25 * (uBandEnergies.z * 1.5 + 0.3);
 
     float besselArg1 = nMode * PI * r * 1.6;
-    float bessel1 = evalBesselJ(mMode, besselArg1) * cos(mMode * theta);
+    float bessel1 = evalBesselJ(mMode, besselArg1) * angularMode(theta, mMode, 0.0);
     float besselArg2 = (nMode + 1.0) * PI * r * 2.0;
-    float bessel2 = evalBesselJ(max(0.0, mMode - 1.0), besselArg2) * cos((mMode + 1.0) * theta);
+    float bessel2 = evalBesselJ(max(0.0, mMode - 1.0), besselArg2) * angularMode(theta, mMode + 1.0, 0.0);
     float chladniCircle = bessel1 * 0.8 + bessel2 * 0.2;
 
     float modalVal = mix(chladniSquare, chladniCircle, uChamberType);
@@ -313,11 +303,11 @@ void main() {
         vec2 p_dx = p + vec2(eps, 0.0);
         vec2 p_dy = p + vec2(0.0, eps);
         float r_dx = length(p_dx);
-        float th_dx = atan(p_dx.y, p_dx.x);
-        float b_dx = evalBesselJ(mMode, nMode * PI * r_dx * 1.6) * cos(mMode * th_dx);
+        float th_dx = plateAngle(p_dx, r_dx);
+        float b_dx = evalBesselJ(mMode, nMode * PI * r_dx * 1.6) * angularMode(th_dx, mMode, 0.0);
         float r_dy = length(p_dy);
-        float th_dy = atan(p_dy.y, p_dy.x);
-        float b_dy = evalBesselJ(mMode, nMode * PI * r_dy * 1.6) * cos(mMode * th_dy);
+        float th_dy = plateAngle(p_dy, r_dy);
+        float b_dy = evalBesselJ(mMode, nMode * PI * r_dy * 1.6) * angularMode(th_dy, mMode, 0.0);
         gradP = vec2((b_dx - bessel1) / eps, (b_dy - bessel1) / eps);
     }
 
@@ -333,7 +323,7 @@ void main() {
 
     // 4. Acoustic Micro-Streaming Surface Jitter & Dynamic Beat Dancing
     float speedFactor = uWaveSpeed * 0.18;
-    float streamSpeed = uTime * (2.2 + bassKick * 3.2) * speedFactor + aParticlePhase;
+    float streamSpeed = uTime * 2.2 * speedFactor + aParticlePhase;
     vec2 streamVortex = vec2(
         sin(p.y * 5.0 + streamSpeed + aParticleSeed * 6.28),
         cos(p.x * 5.0 + streamSpeed + aParticleSeed * 6.28)
@@ -363,16 +353,14 @@ void main() {
     // Convert to local coordinates on top of the plate
     vec3 localPos = vec3(finalP.x * (uPlateSize * 0.5), yPos, finalP.y * (uPlateSize * 0.5));
 
-    // Color palette evaluation
-    float tPal = clamp(r * 0.35 + abs(modalVal) * 0.4, 0.0, 1.0);
-    vec3 palColor = oklabCosinePalette(tPal, uPaletteA, uPaletteB, uPaletteC, uPaletteD);
+    // Sand color follows the selected palette.
     
     // Nodal sand particles glow with crisp quartz white / golden accent tint
-    float isNodal = smoothstep(0.28, 0.0, abs(modalVal));
-    vec3 dustColor = mix(palColor, uAccent * 0.85, 0.35 + isNodal * 0.45);
+    float isNodal = 1.0 - smoothstep(0.0, 0.28, abs(modalVal));
+    vec3 dustColor = mix(uCoreGlow, uAccent, isNodal * 0.82);
     dustColor += vec3(isNodal * 0.12);
     
-    vColor = vec4(dustColor, 0.36 + isNodal * 0.12);
+    vColor = vec4(dustColor, 0.08 + isNodal * 0.09);
     vIntensity = 0.65 + isNodal * 0.25;
 
     vec4 mvPosition = modelViewMatrix * vec4(localPos, 1.0);
@@ -395,8 +383,8 @@ void main() {
     if (r > 0.5) discard;
 
     // High-resolution anti-aliased sand grain boundary
-    float alpha = smoothstep(0.5, 0.2, r);
-    float coreHotness = smoothstep(0.25, 0.0, r);
+    float alpha = 1.0 - smoothstep(0.2, 0.5, r);
+    float coreHotness = 1.0 - smoothstep(0.0, 0.25, r);
 
     vec3 rgb = vColor.rgb * vIntensity + vec3(coreHotness * 0.4);
     gl_FragColor = vec4(rgb, alpha * vColor.a);

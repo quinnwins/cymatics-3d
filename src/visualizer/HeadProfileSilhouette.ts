@@ -1,35 +1,16 @@
-/**
- * HeadProfileSilhouette.ts
- * SoundForm 3D - High-Fidelity Anatomical Sagittal Cephalometric Human Bust Shell & Contact Shadow
- *
- * Implements:
- * 1. True 3D Parametric Anatomical Human Bust Geometry (Cranial Vertex -> Face -> Neck -> Clavicles -> Shoulders):
- *    - Full cephalometric landmarks: Cranial vault, forehead, nasion, pronasale (nose tip), philtrum,
- *      upper/lower lips, pogonion (chin), mandibular jawline, sternocleidomastoid neck, clavicles, and shoulders.
- *    - Continuous ground-tapering bust that gracefully blends into the datum floor plane ($y = -4.85$).
- * 2. Dual-Pass Translucent Holographic Glassmorphism Shader:
- *    - Razor-sharp inverted Fresnel rim lighting (#00f0ff / #38bdf8) with cubic angle falloff.
- *    - Animated horizontal holographic isocline scanlines.
- *    - Height-based smooth opacity attenuation (transparent at base to seamlessly merge with the floor grid).
- *    - 90% interior transparency preserving crystal-clear visibility of internal vocal waveguide & airflow particles.
- * 3. Continuous Illuminated Sagittal Midline Profile Laser Guide.
- * 4. Soft Radial Ground Contact Shadow Disk anchoring the figure in 3D space.
- * 5. Perspective-anchored Anatomical Callout Badges with glowing leader lines.
- */
-
+/** Translucent profile around the illustrated airway in Voice studio. */
 import * as THREE from 'three';
 
 const HEAD_FRESNEL_VERTEX_SHADER = `
 varying vec3 vWorldNormal;
 varying vec3 vViewPosition;
-varying vec3 vWorldPos;
+varying float vLocalHeight;
 
 void main() {
     vWorldNormal = normalize(normalMatrix * normal);
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
     vViewPosition = -mvPosition.xyz;
-    vec4 worldPos = modelMatrix * vec4(position, 1.0);
-    vWorldPos = worldPos.xyz;
+    vLocalHeight = position.y;
     gl_Position = projectionMatrix * mvPosition;
 }
 `;
@@ -39,26 +20,26 @@ uniform vec3  uColor;
 uniform float uTime;
 varying vec3  vWorldNormal;
 varying vec3  vViewPosition;
-varying vec3  vWorldPos;
+varying float vLocalHeight;
 
 void main() {
     vec3 normal = normalize(vWorldNormal);
     vec3 viewDir = normalize(vViewPosition);
 
     // 1. Razor-Sharp Inverted Fresnel Rim Glow
-    float NdotV = max(0.0, dot(normal, viewDir));
+    float NdotV = min(1.0, abs(dot(normal, viewDir)));
     float fresnel = pow(1.0 - NdotV, 3.0);
 
     // 2. Animated Holographic Isocline Scanlines
-    float scanline = sin(vWorldPos.y * 12.0 - uTime * 1.2) * 0.5 + 0.5;
+    float scanline = sin(vLocalHeight * 12.0 - uTime * 1.2) * 0.5 + 0.5;
     float scanGlow = pow(scanline, 8.0) * 0.16;
 
     // 3. Subtle Cephalometric Latitude Contour Lines
-    float latContour = sin(vWorldPos.y * 6.0) * 0.5 + 0.5;
+    float latContour = sin(vLocalHeight * 6.0) * 0.5 + 0.5;
     float latGlow = pow(latContour, 12.0) * 0.10;
 
     // 4. Height-Based Alpha Attenuation (Graceful fade to datum floor at y = -4.85)
-    float heightFade = smoothstep(-4.85, -3.30, vWorldPos.y);
+    float heightFade = smoothstep(-4.85, -3.30, vLocalHeight);
 
     // 5. Clean Sapphire / Obsidian Glass Palette
     vec3 baseColor = uColor * 0.08;
@@ -76,18 +57,11 @@ void main() {
 export class HeadProfileSilhouette {
   public group: THREE.Group;
   private headMesh: THREE.Mesh;
-  private wireframeMesh: THREE.LineSegments;
-  private midlineProfileLine: THREE.Line;
   private contactShadowMesh: THREE.Mesh;
-  private leaderLinesGroup: THREE.Group;
-  private spriteGroup: THREE.Group;
   private material: THREE.ShaderMaterial;
-  private sprites: THREE.Sprite[] = [];
 
   constructor() {
     this.group = new THREE.Group();
-    this.leaderLinesGroup = new THREE.Group();
-    this.spriteGroup = new THREE.Group();
 
     // 1. Build True 3D Parametric Cephalometric Human Bust Geometry (Head -> Shoulders)
     const headGeom = this.generate3DHeadGeometry();
@@ -108,59 +82,8 @@ export class HeadProfileSilhouette {
     this.headMesh = new THREE.Mesh(headGeom, this.material);
     this.group.add(this.headMesh);
 
-    // Subtle anatomical wireframe grid
-    const wireframeGeom = new THREE.WireframeGeometry(headGeom);
-    const wireMat = new THREE.LineBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.08,
-    });
-    this.wireframeMesh = new THREE.LineSegments(wireframeGeom, wireMat);
-    this.group.add(this.wireframeMesh);
-
-    // 2. Crisp Illuminated Sagittal Midline Profile Line
-    const midlinePoints = this.generateMidlinePoints();
-    const midlineGeom = new THREE.BufferGeometry().setFromPoints(midlinePoints);
-    const midlineMat = new THREE.LineBasicMaterial({
-      color: 0x00f0ff,
-      transparent: true,
-      opacity: 0.85,
-      linewidth: 2,
-    });
-    this.midlineProfileLine = new THREE.Line(midlineGeom, midlineMat);
-    this.group.add(this.midlineProfileLine);
-
-    // 3. Soft Radial Ground Contact Shadow on Datum Floor Plane
     this.contactShadowMesh = this.createContactShadowMesh();
     this.group.add(this.contactShadowMesh);
-
-    // 4. Perspective-anchored Anatomical Callout Badges
-    this.createCallout(
-      'Lips & Mouth',
-      'Acoustic Radiator',
-      new THREE.Vector3(0.0, 0.92, 2.50),
-      new THREE.Vector3(0.0, 1.45, 3.45),
-      0x38bdf8
-    );
-
-    this.createCallout(
-      'Throat / Pharynx',
-      'Resonance Chamber',
-      new THREE.Vector3(0.0, -0.30, -0.60),
-      new THREE.Vector3(0.0, -0.15, -2.45),
-      0x818cf8
-    );
-
-    this.createCallout(
-      'Vocal Cords (Larynx)',
-      'Sound Source (88 Hz)',
-      new THREE.Vector3(0.0, -2.80, -0.25),
-      new THREE.Vector3(0.0, -3.25, 1.45),
-      0x00f0ff
-    );
-
-    this.group.add(this.leaderLinesGroup);
-    this.group.add(this.spriteGroup);
   }
 
   private generate3DHeadGeometry(): THREE.BufferGeometry {
@@ -207,9 +130,10 @@ export class HeadProfileSilhouette {
 
     for (let i = 0; i < numSlices; i++) {
       const s = slices[i];
-      const zCenter = (s.zAnt + s.zPost) * 0.5;
-      const rZ = (s.zAnt - s.zPost) * 0.5;
-      const noseProm = s.noseProm || 0.0;
+      // The anterior landmark already includes the tip of the nose.
+      const noseProm = s.noseProm ?? 0;
+      const zCenter = (s.zAnt - noseProm + s.zPost) * 0.5;
+      const rZ = (s.zAnt - noseProm - s.zPost) * 0.5;
 
       for (let j = 0; j < radialSegments; j++) {
         const theta = (j / radialSegments) * Math.PI * 2;
@@ -267,36 +191,6 @@ export class HeadProfileSilhouette {
     return geometry;
   }
 
-  private generateMidlinePoints(): THREE.Vector3[] {
-    // Continuous Sagittal Midline Profile Curve (X = 0)
-    return [
-      new THREE.Vector3(0.0,  3.40, -0.15), // Vertex Apex
-      new THREE.Vector3(0.0,  3.15,  0.85),
-      new THREE.Vector3(0.0,  2.75,  1.55), // Forehead
-      new THREE.Vector3(0.0,  2.30,  1.90), // Glabella
-      new THREE.Vector3(0.0,  1.90,  2.15), // Brow
-      new THREE.Vector3(0.0,  1.60,  2.52), // Nasion
-      new THREE.Vector3(0.0,  1.30,  2.85), // Pronasale (Nose Tip)
-      new THREE.Vector3(0.0,  1.05,  2.45), // Subnasale
-      new THREE.Vector3(0.0,  0.85,  2.58), // Upper Lip
-      new THREE.Vector3(0.0,  0.68,  2.46), // Stomion
-      new THREE.Vector3(0.0,  0.50,  2.52), // Lower Lip
-      new THREE.Vector3(0.0,  0.28,  2.32), // Labiomental Crease
-      new THREE.Vector3(0.0, -0.02,  2.42), // Chin Pogonion
-      new THREE.Vector3(0.0, -0.40,  1.85), // Mandible Submental
-      new THREE.Vector3(0.0, -0.85,  1.25), // Hyoid
-      new THREE.Vector3(0.0, -1.40,  1.05), // Adam's Apple
-      new THREE.Vector3(0.0, -1.95,  0.95), // Cricoid
-      new THREE.Vector3(0.0, -2.50,  0.88), // Trachea
-      new THREE.Vector3(0.0, -3.00,  0.85), // Suprasternal Notch
-      new THREE.Vector3(0.0, -3.45,  0.95), // Clavicle
-      new THREE.Vector3(0.0, -3.85,  1.15), // Upper Sternum
-      new THREE.Vector3(0.0, -4.25,  1.30), // Mid Sternum
-      new THREE.Vector3(0.0, -4.60,  1.40), // Xiphoid
-      new THREE.Vector3(0.0, -4.85,  1.45), // Sternal Base
-    ];
-  }
-
   private createContactShadowMesh(): THREE.Mesh {
     // Soft Radial Ground Contact Shadow Disk on Floor Datum Plane
     const shadowGeom = new THREE.PlaneGeometry(6.5, 4.2);
@@ -330,69 +224,6 @@ export class HeadProfileSilhouette {
     return mesh;
   }
 
-  private createCallout(
-    title: string,
-    subtitle: string,
-    anchorPos: THREE.Vector3,
-    labelPos: THREE.Vector3,
-    accentColor: number
-  ): void {
-    const lineGeom = new THREE.BufferGeometry().setFromPoints([anchorPos, labelPos]);
-    const lineMat = new THREE.LineBasicMaterial({
-      color: accentColor,
-      transparent: true,
-      opacity: 0.55,
-    });
-    const line = new THREE.Line(lineGeom, lineMat);
-    this.leaderLinesGroup.add(line);
-
-    const dotGeom = new THREE.SphereGeometry(0.06, 12, 12);
-    const dotMat = new THREE.MeshBasicMaterial({ color: accentColor });
-    const dotMesh = new THREE.Mesh(dotGeom, dotMat);
-    dotMesh.position.copy(anchorPos);
-    this.leaderLinesGroup.add(dotMesh);
-
-    // Minimal High-DPI Billboard
-    const canvas = document.createElement('canvas');
-    canvas.width = 384;
-    canvas.height = 120;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
-    ctx.strokeStyle = `rgba(${((accentColor >> 16) & 255)}, ${((accentColor >> 8) & 255)}, ${(accentColor & 255)}, 0.85)`;
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.roundRect(6, 6, 372, 108, 18);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.font = 'bold 36px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillStyle = '#ffffff';
-    ctx.textAlign = 'center';
-    ctx.fillText(title, 192, 50);
-
-    ctx.font = 'bold 24px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillStyle = `rgb(${((accentColor >> 16) & 255)}, ${((accentColor >> 8) & 255)}, ${(accentColor & 255)})`;
-    ctx.fillText(subtitle, 192, 92);
-
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.minFilter = THREE.LinearFilter;
-
-    const spriteMat = new THREE.SpriteMaterial({
-      map: texture,
-      transparent: true,
-      depthTest: true,
-      depthWrite: false,
-    });
-
-    const sprite = new THREE.Sprite(spriteMat);
-    sprite.position.copy(labelPos);
-    sprite.scale.set(1.05, 0.33, 1.0);
-    this.sprites.push(sprite);
-    this.spriteGroup.add(sprite);
-  }
-
   public update(time: number): void {
     this.material.uniforms.uTime.value = time;
   }
@@ -400,20 +231,9 @@ export class HeadProfileSilhouette {
   public dispose(): void {
     this.headMesh.geometry.dispose();
     this.material.dispose();
-    this.wireframeMesh.geometry.dispose();
-    this.midlineProfileLine.geometry.dispose();
-    (this.midlineProfileLine.material as THREE.Material).dispose();
     this.contactShadowMesh.geometry.dispose();
-    (this.contactShadowMesh.material as THREE.Material).dispose();
-    this.leaderLinesGroup.traverse((child) => {
-      if (child instanceof THREE.Line) {
-        child.geometry.dispose();
-        (child.material as THREE.Material).dispose();
-      }
-    });
-    this.sprites.forEach((s) => {
-      s.material.map?.dispose();
-      s.material.dispose();
-    });
+    const shadow = this.contactShadowMesh.material as THREE.MeshBasicMaterial;
+    shadow.map?.dispose();
+    shadow.dispose();
   }
 }

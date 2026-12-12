@@ -124,8 +124,6 @@ export class VocalTractTubeMesh {
     this.tubeMaterial.uniforms.uCutawayProgress.value +=
       (this.cutawayProgress - this.tubeMaterial.uniforms.uCutawayProgress.value) * 0.15;
     this.tubeMaterial.uniforms.uCameraPos.value.copy(camera.position);
-
-    this.group.rotation.y = Math.sin(time * 0.1) * 0.12;
   }
 
   public dispose(): void {

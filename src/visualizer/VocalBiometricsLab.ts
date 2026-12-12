@@ -1,16 +1,4 @@
-/**
- * VocalBiometricsLab.ts
- * SoundForm 3D - High-Level Vocal Biometrics & Clinical Vocal Tract Orchestrator
- *
- * Implements:
- * 1. 3 Interactive Stage View Modes:
- *    - 'airway' (Default Focus): Centers the 3D Volumetric Head & Vocal Tract at X = 0.
- *    - 'vowels': Centers the 3D Calibrated Vowel Bullseye at X = 0.
- *    - 'dual': Side-by-side comparative layout with wide 7.6-unit separation.
- * 2. True 3D Volumetric Head Shell with Fresnel glassmorphism rim.
- * 3. Dynamic breath stream particle advection.
- */
-
+/** A voice illustration with separate airway, vowel and combined views. */
 import * as THREE from 'three';
 import { VocalTractTubeMesh } from './VocalTractTubeMesh';
 import { HeadProfileSilhouette } from './HeadProfileSilhouette';
@@ -37,7 +25,7 @@ export class VocalBiometricsLab {
 
     // 1. Left Viewport: 3D Volumetric Head + Vocal Tract + Breath Stream
     this.vocalTract = new VocalTractTubeMesh();
-    this.vocalTract.group.position.set(-3.6, 0.35, 0);
+    this.vocalTract.group.rotation.y = Math.PI / 2;
 
     this.headSilhouette = new HeadProfileSilhouette();
     this.vocalTract.group.add(this.headSilhouette.group);
@@ -49,7 +37,6 @@ export class VocalBiometricsLab {
 
     // 2. Right Viewport: Formant & IPA Vowel Target Manifold
     this.formantSpace = new FormantSpaceManifold();
-    this.formantSpace.group.position.set(3.6, 0.35, 0);
     this.group.add(this.formantSpace.group);
 
     this.setFocusMode('dual');
@@ -58,21 +45,12 @@ export class VocalBiometricsLab {
   public setFocusMode(mode: StageFocusMode): void {
     this.currentFocusMode = mode;
 
-    if (mode === 'airway') {
-      this.vocalTract.group.position.set(0, 0.35, 0);
-      this.vocalTract.group.visible = true;
-      this.formantSpace.group.visible = false;
-    } else if (mode === 'vowels') {
-      this.formantSpace.group.position.set(0, 0.35, 0);
-      this.formantSpace.group.visible = true;
-      this.vocalTract.group.visible = false;
-    } else {
-      // Dual side-by-side with wide separation
-      this.vocalTract.group.position.set(-3.6, 0.35, 0);
-      this.vocalTract.group.visible = true;
-      this.formantSpace.group.position.set(3.6, 0.35, 0);
-      this.formantSpace.group.visible = true;
-    }
+    const both = mode === 'dual';
+    this.vocalTract.group.visible = mode !== 'vowels';
+    this.vocalTract.group.position.set(both ? -3.25 : 0, 0.35, 0);
+    this.formantSpace.group.visible = mode !== 'airway';
+    this.formantSpace.group.position.set(both ? 2.8 : 0, 0.35, 0);
+    this.formantSpace.group.scale.setScalar(both ? 1.1 : 1.62);
   }
 
   public setStageMode(mode: StageFocusMode): void {

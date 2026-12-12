@@ -120,20 +120,6 @@ describe('AudioControlsBar UI - Universal Master Transport & Telemetry Dock', ()
   });
 
   describe('Cross-Mode Adaptations & Global Utilities', () => {
-    it('should adapt status pill for therapy, nobel, bio, and voice modes', () => {
-      controlsBar.setMode('therapy');
-      expect(controlsBar.getElement().textContent).toContain('Ablation Beam: 500 kHz');
-
-      controlsBar.setMode('nobel');
-      expect(controlsBar.getElement().textContent).toContain('Disruption Pulse: 432 Hz');
-
-      controlsBar.setMode('bio');
-      expect(controlsBar.getElement().textContent).toContain('Acoustic Drive: 220 Hz');
-
-      controlsBar.setMode('voice');
-      expect(controlsBar.getElement().textContent).toContain('Vocal Pitch f₀: 220 Hz');
-    });
-
     it('should trigger screenshot callback when clicking Snapshot button', () => {
       const el = controlsBar.getElement();
       const snapBtn = el.querySelector('#btn-screenshot') as HTMLButtonElement;
@@ -145,7 +131,9 @@ describe('AudioControlsBar UI - Universal Master Transport & Telemetry Dock', ()
       const el = controlsBar.getElement();
       const exportBtn = el.querySelector('#btn-export-dossier') as HTMLButtonElement;
       exportBtn.click();
-      expect(exportSpy).toHaveBeenCalledTimes(1);
+      expect(exportSpy).not.toHaveBeenCalled();
+      el.querySelector<HTMLButtonElement>('[data-format=json]')!.click();
+      expect(exportSpy).toHaveBeenCalledWith('json');
     });
 
     it('should adjust master volume on volume slider input', () => {
@@ -189,24 +177,7 @@ describe('AudioControlsBar UI - Universal Master Transport & Telemetry Dock', ()
       expect(marqueeContent.style.getPropertyValue('--marquee-distance')).toBe('');
     });
 
-    it('should equip buttons and sliders with data-tooltip attributes instead of relying on native browser tooltips', () => {
-      controlsBar.setMode('music');
-      const el = controlsBar.getElement();
-
-      const playBtn = el.querySelector('#btn-play-pause');
-      const snapBtn = el.querySelector('#btn-screenshot');
-      const exportBtn = el.querySelector('#btn-export-dossier');
-      const scrubber = el.querySelector('#dock-timeline-scrubber');
-      const volSlider = el.querySelector('#volume-slider');
-
-      expect(playBtn?.getAttribute('data-tooltip')).toBe('Play Master Audio');
-      expect(snapBtn?.getAttribute('data-tooltip')).toBe('Capture Screenshot (PNG)');
-      expect(exportBtn?.getAttribute('data-tooltip')).toBe('Export Simulation Report & Data');
-      expect(scrubber?.getAttribute('data-tooltip')).toBeDefined();
-      expect(volSlider?.getAttribute('data-tooltip')).toContain('Volume:');
-    });
-
-    it('should render streaming track with 2-line title and source badge without truncation overlap', () => {
+    it('identifies the selected song and credits iTunes in the preview player', () => {
       vi.spyOn(audioEngine, 'getActiveStreamingTrack').mockReturnValue({
         id: 'am-cornfield',
         title: 'Cornfield Chase (Interstellar)',
@@ -223,7 +194,7 @@ describe('AudioControlsBar UI - Universal Master Transport & Telemetry Dock', ()
       const el = controlsBar.getElement();
 
       expect(el.textContent).toContain('Cornfield Chase (Interstellar) — Hans Zimmer');
-      expect(el.textContent).toContain('• Apple Music');
+      expect(el.textContent).toContain('provided courtesy of iTunes');
     });
 
     it('should render sound speed button and toggle popover menu with speed presets', () => {

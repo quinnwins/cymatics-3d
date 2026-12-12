@@ -1,211 +1,58 @@
-import { AudioEngine } from '../audio/AudioEngine';
-import { VisualizerEngine } from '../visualizer/VisualizerEngine';
+import { ChartNoAxesColumn, ChevronDown } from 'lucide';
+import type { AudioEngine } from '../audio/AudioEngine';
+import type { VisualizerEngine } from '../visualizer/VisualizerEngine';
 import { WavePhysics } from '../math/WavePhysics';
+import { icon } from './elements';
 
 export class SpectrumHUD {
-  private element: HTMLElement;
-  private animFrameId: number | null = null;
-  private isCollapsed = false;
+  private element = document.createElement('section');
+  private bars: HTMLElement[];
+  private collapsed = false;
 
-  // Cached DOM elements
-  private noteEl: HTMLElement | null = null;
-  private hzEl: HTMLElement | null = null;
-  private fpsEl: HTMLElement | null = null;
-  private waveEl: HTMLElement | null = null;
-  private meterEls: HTMLElement[] = [];
-
-  constructor(private audioEngine: AudioEngine, private visualizer: VisualizerEngine) {
-    this.element = document.createElement('div');
-    this.element.className = 'glass-panel p-3 sm:p-3.5 rounded-2xl flex flex-col gap-2.5 shadow-xl w-full select-none border border-white/10 backdrop-blur-xl transition-all duration-300';
-    this.render();
-    this.cacheElements();
-    this.startUpdateLoop();
-    this.preventEventBleeding();
+  constructor(private audio: AudioEngine, private view: VisualizerEngine) {
+    this.element.className = 'spectrum';
+    this.element.id = 'spectrum-hud';
+    this.element.innerHTML = `
+      <button id="btn-toggle-spectrum-hud" aria-expanded="true" aria-controls="spectrum-body">
+        ${icon(ChartNoAxesColumn, 17)}Spectrum
+        <span id="hud-pitch"></span>${icon(ChevronDown, 15)}
+      </button>
+      <div id="spectrum-body">
+        <div class="spectrum-bars" aria-hidden="true">${'<i></i>'.repeat(52)}</div>
+        <div class="meter-info"><span id="hud-wavelength"></span><span id="hud-fps"></span></div>
+      </div>`;
+    this.bars = [...this.element.querySelectorAll('i')];
+    this.element.querySelector('button')!.addEventListener('click', () => this.setCollapsed(!this.collapsed));
   }
 
-  public getElement(): HTMLElement {
-    return this.element;
+  public getElement(): HTMLElement { return this.element; }
+  public getIsCollapsed(): boolean { return this.collapsed; }
+  public setCollapsed(value: boolean): void {
+    this.collapsed = value;
+    this.element.querySelector('button')!.setAttribute('aria-expanded', String(!value));
+    this.element.querySelector<HTMLElement>('#spectrum-body')!.hidden = value;
   }
 
-  public setCollapsed(collapsed: boolean): void {
-    if (this.isCollapsed === collapsed) return;
-    this.isCollapsed = collapsed;
-    this.render();
-    this.cacheElements();
-  }
-
-  public getIsCollapsed(): boolean {
-    return this.isCollapsed;
-  }
-
-  private preventEventBleeding(): void {
-    this.element.addEventListener('wheel', e => e.stopPropagation(), { passive: false });
-  }
-
-  private render(): void {
-    if (this.isCollapsed) {
-      this.element.innerHTML = `
-        <!-- Compact Streamlined Header -->
-        <button id="btn-toggle-spectrum-hud" class="w-full flex items-center justify-between cursor-pointer group text-left py-0.5">
-          <div class="flex items-center gap-2">
-            <div class="w-2 h-2 rounded-full bg-cyan-400"></div>
-            <span class="text-[11px] font-semibold text-slate-300 uppercase tracking-wider">Spectrum Telemetry</span>
-          </div>
-          <div class="flex items-center gap-2">
-            <div class="flex items-baseline gap-1 font-mono text-xs">
-              <span id="hud-note" class="font-bold text-cyan-400 tabular-nums">---</span>
-              <span id="hud-hz" class="text-slate-400 text-[10px] tabular-nums">0 Hz</span>
-            </div>
-            <span class="text-xs text-slate-400 group-hover:text-white font-mono">▼</span>
-          </div>
-        </button>
-      `;
-    } else {
-      this.element.innerHTML = `
-        <!-- Top: Live Pitch & Note Header with Accordion Toggle -->
-        <button id="btn-toggle-spectrum-hud" class="w-full flex items-center justify-between border-b border-white/10 pb-1.5 cursor-pointer group text-left">
-          <div class="flex items-center gap-2">
-            <div class="w-2 h-2 rounded-full bg-cyan-400 shadow-sm shadow-cyan-400/50 animate-pulse"></div>
-            <span class="text-[11px] font-semibold text-slate-300 uppercase tracking-wider">Audio Spectrum</span>
-          </div>
-          <div class="flex items-center gap-2">
-            <div class="flex items-baseline gap-1.5 font-mono text-xs">
-              <span id="hud-note" class="font-bold text-cyan-400 tabular-nums min-w-[24px] text-right">---</span>
-              <span id="hud-hz" class="text-slate-400 text-[11px] tabular-nums min-w-[45px] text-right">0 Hz</span>
-            </div>
-            <span class="text-xs text-slate-400 group-hover:text-white font-mono">${this.isCollapsed ? '▼' : '▲'}</span>
-          </div>
-        </button>
-
-        <!-- 6-Band Perceptual Equalizer Wells (Compact Precision Meter) -->
-        <div class="grid grid-cols-6 gap-1.5 items-end h-11 px-2 py-1 bg-slate-950/50 rounded-xl border border-white/5 shadow-inner">
-          ${[
-            { id: 'meter-sub', label: 'Sub' },
-            { id: 'meter-bass', label: 'Bass' },
-            { id: 'meter-lmid', label: 'L-Mid' },
-            { id: 'meter-mid', label: 'Mid' },
-            { id: 'meter-hmid', label: 'H-Mid' },
-            { id: 'meter-high', label: 'High' },
-          ]
-            .map(
-              m => `
-            <div class="flex flex-col items-center gap-0.5 h-full justify-end min-h-0">
-              <div class="w-full bg-slate-800/80 rounded-full flex-1 min-h-0 relative overflow-hidden flex flex-col justify-end p-0.5">
-                <div id="${m.id}" class="eq-meter-bar w-full h-full bg-gradient-to-t from-cyan-500 to-cyan-300 rounded-full shadow-sm shadow-cyan-400/30"></div>
-              </div>
-              <span class="text-[8px] text-slate-400 font-mono tracking-tight shrink-0">${m.label}</span>
-            </div>
-          `
-            )
-            .join('')}
-        </div>
-
-        <!-- Footer: Telemetry & Wavelength -->
-        <div class="flex items-center justify-between text-[10px] text-slate-400 border-t border-white/10 pt-1.5 font-mono">
-          <div class="flex items-center gap-1.5">
-            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block"></span>
-            <span id="hud-fps" class="tabular-nums">60 FPS</span>
-          </div>
-          <div id="hud-wavelength" class="text-right truncate max-w-[130px] tabular-nums text-slate-300">
-            λ: ---
-          </div>
-        </div>
-      `;
-    }
-
-    this.attachEvents();
-  }
-
-  private attachEvents(): void {
-    this.element.querySelector('#btn-toggle-spectrum-hud')?.addEventListener('click', () => {
-      this.isCollapsed = !this.isCollapsed;
-      this.render();
-      this.cacheElements();
-    });
-  }
-
-  private cacheElements(): void {
-    this.noteEl = this.element.querySelector('#hud-note');
-    this.hzEl = this.element.querySelector('#hud-hz');
-    this.fpsEl = this.element.querySelector('#hud-fps');
-    this.waveEl = this.element.querySelector('#hud-wavelength');
-
-    const meterIds = [
-      '#meter-sub',
-      '#meter-bass',
-      '#meter-lmid',
-      '#meter-mid',
-      '#meter-hmid',
-      '#meter-high',
-    ];
-
-    this.meterEls = meterIds
-      .map(id => this.element.querySelector(id) as HTMLElement)
-      .filter(Boolean);
-  }
-
-  private startUpdateLoop(): void {
-    const update = () => {
-      const bands = this.audioEngine.getCurrentBands();
-      const fundamentalHz = this.audioEngine.getFundamentalFrequency();
-      const noteInfo = WavePhysics.frequencyToNote(fundamentalHz);
-
-      // Update Note & Hz
-      if (this.noteEl && this.hzEl) {
-        if (fundamentalHz > 15) {
-          this.noteEl.textContent = noteInfo.name;
-          this.hzEl.textContent = `${Math.round(fundamentalHz)} Hz`;
-        } else {
-          this.noteEl.textContent = '---';
-          this.hzEl.textContent = '0 Hz';
-        }
+  // Use the current analyser frame. Keep this small display off the render loop.
+  public update(): void {
+    if (this.element.hidden || this.element.closest('[inert]')) return;
+    const hz = this.audio.getIsPlaying() ? this.audio.getFundamentalFrequency() : 0;
+    const pitch = this.element.querySelector('#hud-pitch')!;
+    pitch.textContent = hz > 15 ? `${WavePhysics.frequencyToNote(hz).name} · ${Math.round(hz)} Hz` : '';
+    if (this.collapsed) return;
+    this.element.querySelector('#hud-fps')!.textContent = `${this.view.fps} fps`;
+    this.element.querySelector('#hud-wavelength')!.textContent = hz > 15 ? `λ ${(343 / hz).toFixed(2)} m` : 'Low to high';
+    const spectrum = this.audio.getIsPlaying() && this.audio.analyzer?.getRawFrequencyData();
+    let first = 1;
+    for (let i = 0; i < this.bars.length; i++) {
+      let peak = -90;
+      if (spectrum) {
+        // Log spacing above the first bins keeps bass detail visible.
+        const end = Math.max(first + 1, Math.round(spectrum.length ** ((i + 1) / this.bars.length)));
+        for (let bin = first; bin < end; bin++) peak = Math.max(peak, spectrum[bin]);
+        first = end;
       }
-
-      if (this.fpsEl) {
-        this.fpsEl.textContent = `${this.visualizer.fps} FPS`;
-      }
-
-      if (this.waveEl) {
-        if (fundamentalHz > 15) {
-          const lambdaM = 343 / fundamentalHz;
-          this.waveEl.textContent = lambdaM >= 1 ? `λ: ${lambdaM.toFixed(2)} m` : `λ: ${(lambdaM * 100).toFixed(1)} cm`;
-        } else {
-          this.waveEl.textContent = 'λ: ---';
-        }
-      }
-
-      // Update 6 Band Meters via GPU Composited scaleY (when expanded)
-      if (!this.isCollapsed && this.meterEls.length > 0) {
-        const bandValues = [
-          bands.subBass,
-          bands.bass,
-          bands.lowMid,
-          bands.mid,
-          bands.highMid,
-          bands.high,
-        ];
-
-        for (let i = 0; i < this.meterEls.length; i++) {
-          const el = this.meterEls[i];
-          if (el) {
-            const raw = bandValues[i];
-            const scale = Number.isFinite(raw) ? Math.min(1, Math.max(0.04, raw)) : 0.04;
-            el.style.transform = `scaleY(${scale})`;
-            el.style.transformOrigin = 'bottom';
-          }
-        }
-      }
-
-      this.animFrameId = requestAnimationFrame(update);
-    };
-
-    update();
-  }
-
-  public destroy(): void {
-    if (this.animFrameId !== null) {
-      cancelAnimationFrame(this.animFrameId);
-      this.animFrameId = null;
+      this.bars[i].style.transform = `scaleY(${Math.min(1, Math.max(0.055, (peak + 90) / 76))})`;
     }
   }
 }

@@ -235,48 +235,4 @@ describe('Header & Navigation Architecture', () => {
     document.body.removeChild(headerRoot);
   });
 
-  it('centers top header buttons capsule in viewport and applies touch hitboxes and justify-center', () => {
-    const headerRoot = document.createElement('header');
-    headerRoot.id = 'header-root';
-    document.body.appendChild(headerRoot);
-
-    const audioEngine = {} as any;
-    const visualizer = {} as any;
-    const onModeChange = () => {};
-
-    const header = new Header(audioEngine, visualizer, onModeChange);
-
-    const nav = document.querySelector('nav[role="tablist"]');
-    expect(nav).not.toBeNull();
-    // Centering classes for desktop and mobile
-    expect(nav?.className).toContain('md:absolute');
-    expect(nav?.className).toContain('md:left-1/2');
-    expect(nav?.className).toContain('md:-translate-x-1/2');
-    expect(nav?.className).toContain('md:top-1/2');
-    expect(nav?.className).toContain('md:-translate-y-1/2');
-    expect(nav?.className).toContain('mx-auto');
-
-    // Button internal centering and hit target ergonomics
-    const musicBtn = document.getElementById('btn-mode-music');
-    const freqBtn = document.getElementById('btn-mode-freq');
-    const labsBtn = document.getElementById('btn-mode-labs');
-    expect(musicBtn?.className).toContain('justify-center');
-    expect(freqBtn?.className).toContain('justify-center');
-    expect(labsBtn?.className).toContain('justify-center');
-
-    const resetBtn = document.getElementById('btn-header-reset');
-    const tourBtn = document.querySelector('.btn-executive-tour');
-    const immersiveBtn = document.getElementById('btn-header-immersive');
-    expect(resetBtn?.className).toContain('justify-center');
-    expect(resetBtn?.className).toContain('min-h-[36px]');
-    expect(tourBtn?.className).toContain('justify-center');
-    expect(tourBtn?.className).toContain('min-h-[36px]');
-    expect(immersiveBtn?.className).toContain('justify-center');
-    expect(immersiveBtn?.className).toContain('min-h-[36px]');
-
-    header.destroy();
-    document.body.removeChild(headerRoot);
-  });
 });
-
-

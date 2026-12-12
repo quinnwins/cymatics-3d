@@ -19,7 +19,7 @@ import { CymaticsPlateMesh } from './CymaticsPlateMesh';
 import { ScientificGroundDatum } from './ScientificGroundDatum';
 import { ColorPalettes, PalettePreset } from './ColorPalettes';
 import { ModalOscillatorBank } from '../math/ModalOscillatorBank';
-import { ProvenanceBadge, ProvenanceType } from '../ui/ProvenanceBadge';
+import { ProvenanceBadge } from '../ui/ProvenanceBadge';
 import type { FieldShapeType, SuperquadricParams } from './GpuAcousticParticles';
 import { CustomMeshFieldSampler, ParsedCustomMesh } from './CustomMeshFieldSampler';
 
@@ -31,6 +31,30 @@ export interface CymaticsLayerState {
   plate: boolean;   // 2D Sand Plate
   droplet: boolean; // 3D Fluid Droplet
   trap: boolean;    // 3D Particle Trap
+}
+
+// Paint the backdrop once. Keeping it in the scene also includes it in saved images.
+function studioBackdrop(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1600;
+  canvas.height = 1100;
+  const ctx = canvas.getContext('2d')!;
+  const halo = ctx.createRadialGradient(800, 505, 40, 800, 505, 635);
+  halo.addColorStop(0, '#203455');
+  halo.addColorStop(0.43, '#12213b');
+  halo.addColorStop(0.78, '#090f20');
+  halo.addColorStop(1, '#070b13');
+  ctx.fillStyle = halo;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#b4d9ff';
+  for (let i = 0; i < 1100; i++) {
+    const size = 0.6 + Math.random() ** 4 * 1.4;
+    ctx.globalAlpha = 0.10 + Math.random() * 0.35;
+    ctx.fillRect(Math.random() * canvas.width, Math.random() * canvas.height, size, size);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
 }
 
 export class VisualizerEngine {
@@ -51,10 +75,30 @@ export class VisualizerEngine {
   private fieldAverageWindow = 200;
   public gpuAcousticParticles: GpuAcousticParticles;
   public chamberEnclosure: ChamberEnclosure;
-  public bioAcousticResonator: BioAcousticResonator;
-  public acousticTherapyLab: AcousticTherapyLab;
-  public vocalBiometricsLab: VocalBiometricsLab;
-  public nobelDiscoveryLab: NobelDiscoveryLab;
+  // Build each secondary scene on first use. Keep its settings when switching
+  // back, but only attach the active group to Three's matrix update traversal.
+  private bio?: BioAcousticResonator;
+  private therapy?: AcousticTherapyLab;
+  private voice?: VocalBiometricsLab;
+  private discovery?: NobelDiscoveryLab;
+  private activeLab?: BioAcousticResonator | AcousticTherapyLab | VocalBiometricsLab | NobelDiscoveryLab;
+
+  public get bioAcousticResonator(): BioAcousticResonator {
+    return this.bio ??= new BioAcousticResonator('healthy-somatic');
+  }
+
+  public get acousticTherapyLab(): AcousticTherapyLab {
+    return this.therapy ??= new AcousticTherapyLab();
+  }
+
+  public get vocalBiometricsLab(): VocalBiometricsLab {
+    return this.voice ??= new VocalBiometricsLab();
+  }
+
+  public get nobelDiscoveryLab(): NobelDiscoveryLab {
+    return this.discovery ??= new NobelDiscoveryLab();
+  }
+
   public scientificGroundDatum!: ScientificGroundDatum;
   public modalOscillatorBank: ModalOscillatorBank;
   public provenanceBadge: ProvenanceBadge;
@@ -129,7 +173,7 @@ export class VisualizerEngine {
   // Lifecycle
   private animFrameId: number | null = null;
   private isDisposed = false;
-  private resizeHandler: (() => void) | null = null;
+  private viewportObserver?: ResizeObserver;
 
   constructor(container: HTMLElement, private audioEngine: AudioEngine) {
     this.container = container;
@@ -144,7 +188,6 @@ export class VisualizerEngine {
         stencil: false,
         depth: true,
         alpha: false,
-        preserveDrawingBuffer: true, // For screenshot capture
         failIfMajorPerformanceCaveat: false,
       });
     } catch (e1) {
@@ -164,7 +207,6 @@ export class VisualizerEngine {
         this.renderer = {
           domElement: canvas,
           setClearColor: () => {},
-          setPixelRatio: () => {},
           setSize: () => {},
           render: () => {},
           dispose: () => {},
@@ -177,7 +219,9 @@ export class VisualizerEngine {
 
     if (!isHeadless) {
       this.renderer.setClearColor(0x02040a, 1.0);
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      // Use one scene pixel per CSS pixel throughout the pipeline. Mixing
+      // CSS-sized targets with a device pixel ratio made a resize quadruple
+      // the scene and raymarch cost on a 2x display.
       this.renderer.setSize(window.innerWidth, window.innerHeight);
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
       this.renderer.toneMappingExposure = 1.05;
@@ -188,12 +232,12 @@ export class VisualizerEngine {
 
     // 2. Scene & Fog
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x02040a);
+    if (!isHeadless) this.scene.background = studioBackdrop();
     this.scene.fog = new THREE.FogExp2(0x02040a, 0.03);
 
     // 3. Camera
     this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 200);
-    this.camera.position.set(0, 2.4, 9.2);
+    this.camera.position.set(0, 2.4, 8.6);
 
     // 4. Orbit Controls (Interactive Grabbing, Rotation, Panning, and Zooming)
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -207,15 +251,11 @@ export class VisualizerEngine {
     this.controls.zoomSpeed = 1.0;
     this.controls.panSpeed = 0.85;
 
-    // Transition seamlessly from automatic cinematic camera to user orbit on grab
+    // OrbitControls already has the current target. Preserve it on a grab.
     this.controls.addEventListener('start', () => {
       this.container.classList.add('is-grabbing');
-      if (this.cameraMode === 'autocam') {
+      if (this.cameraMode !== 'orbit') {
         this.cameraMode = 'orbit';
-        const isVolumetric = ['cymatics', 'cymatics-2d', 'bio-acoustics', 'therapy-lab', 'voice-biometrics', 'nobel-lab'].includes(this.currentStyle);
-        const targetY = isVolumetric ? 0.45 : 0.0;
-        this.controls.target.set(0, targetY, 0);
-        this.controls.update();
         window.dispatchEvent(new CustomEvent('camera-mode-changed', { detail: { mode: 'orbit' } }));
       }
     });
@@ -238,29 +278,25 @@ export class VisualizerEngine {
     // 6. Visual Subsystems
     this.cymaticsMesh = new CymaticsMesh(this.currentPalette);
     this.cymaticsPlateMesh = new CymaticsPlateMesh(this.currentPalette);
+    this.setWaveSpeed(this.waveSpeed);
+    this.setWaveDamping(this.waveDamping);
     this.volumetricChladni = new VolumetricChladniMesh(this.currentPalette);
     this.gpuAcousticParticles = new GpuAcousticParticles(this.renderer, this.currentPalette);
+    this.setParticleDensity(this.particleDensity);
     this.spatialPressureVolume = new SpatialPressureVolume(this.currentPalette);
     this.scene.add(this.spatialPressureVolume.group);
     this.fieldAverageNote = document.createElement('div');
     this.fieldAverageNote.id = 'spatial-field-note';
     this.fieldAverageNote.className = 'field-average-note';
+    this.fieldAverageNote.hidden = true;
     this.container.appendChild(this.fieldAverageNote);
     this.chamberEnclosure = new ChamberEnclosure(this.currentPalette);
-    this.bioAcousticResonator = new BioAcousticResonator('healthy-somatic');
-    this.acousticTherapyLab = new AcousticTherapyLab();
-    this.vocalBiometricsLab = new VocalBiometricsLab();
-    this.nobelDiscoveryLab = new NobelDiscoveryLab();
 
     this.scene.add(this.cymaticsMesh.group);
     this.scene.add(this.cymaticsPlateMesh.group);
     this.scene.add(this.volumetricChladni.group);
     this.scene.add(this.gpuAcousticParticles.group);
     this.scene.add(this.chamberEnclosure.group);
-    this.scene.add(this.bioAcousticResonator.group);
-    this.scene.add(this.acousticTherapyLab.group);
-    this.scene.add(this.vocalBiometricsLab.group);
-    this.scene.add(this.nobelDiscoveryLab.group);
 
     // 7. Calibrated 3-Point Studio Lighting Rig
     // Key Light: Neutral 4500K warm key (0xffeedb)
@@ -290,11 +326,7 @@ export class VisualizerEngine {
     // 9. Post-Processing Pipeline with Tuned UnrealBloomPass (threshold ~0.88, strength ~0.25)
     if (!isHeadless) {
       try {
-        const renderTarget = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, {
-          type: THREE.HalfFloatType,
-          format: THREE.RGBAFormat,
-        });
-        this.composer = new EffectComposer(this.renderer, renderTarget);
+        this.composer = new EffectComposer(this.renderer);
         this.composer.addPass(new RenderPass(this.scene, this.camera));
 
         this.bloomPass = new UnrealBloomPass(
@@ -306,23 +338,20 @@ export class VisualizerEngine {
         this.composer.addPass(this.bloomPass);
         this.composer.addPass(new OutputPass());
       } catch (composerErr) {
-        console.warn('EffectComposer initialization deferred', composerErr);
+        console.warn('Rendering without post-processing', composerErr);
       }
     }
 
     this.setStyle('cymatics');
-    this.setupResizeListener();
-    this.updateViewportOffset();
-
-    if (typeof window !== 'undefined') {
-      window.addEventListener('soundform-immersive-changed', ((e: CustomEvent<{ immersive: boolean }>) => {
-        if (e.detail) {
-          this.setImmersive(e.detail.immersive);
-        }
-      }) as EventListener);
+    window.addEventListener('resize', this.resizeHandler);
+    const overlay = document.getElementById('center-viewport-overlay');
+    if (overlay) {
+      this.viewportObserver = new ResizeObserver(() => this.updateViewportOffset());
+      this.viewportObserver.observe(overlay);
     }
-
-    this.animate();
+    this.updateViewportOffset();
+    // Let the app select the initial layers and chamber before compiling shaders.
+    this.animFrameId = requestAnimationFrame(this.animate);
   }
 
   public setStyle(style: VisualStyle): void {
@@ -335,10 +364,11 @@ export class VisualizerEngine {
     this.volumetricChladni.setVisible(false);
     this.gpuAcousticParticles.setVisible(false);
     this.chamberEnclosure.setVisible(false);
-    this.bioAcousticResonator.setVisible(false);
-    this.acousticTherapyLab.setVisible(false);
-    this.vocalBiometricsLab.setVisible(false);
-    this.nobelDiscoveryLab.setVisible(false);
+    if (this.activeLab) {
+      this.activeLab.setVisible(false);
+      this.activeLab.group.removeFromParent();
+      this.activeLab = undefined;
+    }
     this.scientificGroundDatum.setVisible(this.groundGridVisible);
 
     switch (style) {
@@ -357,26 +387,27 @@ export class VisualizerEngine {
         this.applyCymaticsLayers();
         break;
       case 'bio-acoustics':
-        this.bioAcousticResonator.setVisible(true);
-        this.bioAcousticResonator.group.position.y = 0.45;
+        this.activeLab = this.bioAcousticResonator;
         break;
       case 'therapy-lab':
-        this.acousticTherapyLab.setVisible(true);
-        this.acousticTherapyLab.group.position.y = 0.45;
+        this.activeLab = this.acousticTherapyLab;
         break;
       case 'voice-biometrics':
-        this.vocalBiometricsLab.setVisible(true);
-        this.vocalBiometricsLab.group.position.y = 0.45;
+        this.activeLab = this.vocalBiometricsLab;
         break;
       case 'nobel-lab':
-        this.nobelDiscoveryLab.setVisible(true);
-        this.nobelDiscoveryLab.group.position.y = 0.45;
+        this.activeLab = this.nobelDiscoveryLab;
         break;
       default:
         this.applyCymaticsLayers();
         break;
     }
 
+    if (this.activeLab) {
+      this.activeLab.setVisible(true);
+      this.activeLab.group.position.y = 0.45;
+      this.scene.add(this.activeLab.group);
+    }
     window.dispatchEvent(new CustomEvent('visual-style-changed', { detail: { style } }));
   }
 
@@ -474,6 +505,9 @@ export class VisualizerEngine {
   }
 
   public setChamberGeometry(geometry: 'cube' | 'cylinder' | 'sphere'): void {
+    // Mode sliders also report the current chamber. Don't rebuild its meshes
+    // or discard pressure history when the geometry hasn't actually changed.
+    if (geometry === this.gpuAcousticParticles.getChamberGeometry()) return;
     this.spatialPressureVolume.reset();
     this.cymaticsMesh.setChamberType(geometry);
     this.cymaticsPlateMesh.setChamberType(geometry === 'cylinder' || geometry === 'sphere' ? 'circle' : 'square');
@@ -640,11 +674,10 @@ export class VisualizerEngine {
 
   public setCameraMode(mode: CameraMode): void {
     this.cameraMode = mode;
-    const isVolumetric = ['cymatics', 'cymatics-2d', 'bio-acoustics', 'therapy-lab', 'voice-biometrics', 'nobel-lab'].includes(this.currentStyle);
-    const targetY = isVolumetric ? 0.45 : 0.0;
+    const targetY = this.currentStyle === 'cymatics-2d' ? 0 : 0.45;
 
     if (mode === 'top-down') {
-      this.camera.position.set(0, targetY + 14.5, 0.001);
+      this.camera.position.set(0, targetY + 7.5, 0.001);
       this.camera.lookAt(0, targetY, 0);
       this.controls.target.set(0, targetY, 0);
       this.controls.update();
@@ -724,8 +757,14 @@ export class VisualizerEngine {
   }
 
   public captureScreenshot(): string {
-    this.composer.render();
+    // Draw and read in the same task, so ordinary frames need no retained buffer.
+    this.renderScene();
     return this.renderer.domElement.toDataURL('image/png');
+  }
+
+  private renderScene(): void {
+    if (this.composer) this.composer.render();
+    else this.renderer.render(this.scene, this.camera);
   }
 
   public setImmersive(enabled: boolean): void {
@@ -741,71 +780,52 @@ export class VisualizerEngine {
     const h = window.innerHeight;
     if (!w || !h || w <= 0 || h <= 0) return;
 
+    const rect = this.isImmersive ? null : document.getElementById('center-viewport-overlay')?.getBoundingClientRect();
+    const width = rect?.width || w;
+    const height = rect?.height || h;
+    // The side-by-side voice illustration is wider than the chamber.
+    // Fit the available stage without changing the user's orbit.
+    const voice = this.currentStyle === 'voice-biometrics';
+    const dual = voice && this.voice?.getFocusMode() === 'dual';
+    this.camera.zoom = Math.min(1, (dual ? 0.8 : 1.35) * width / h, (voice ? 1 : 1.1) * height / h);
+    this.camera.aspect = w / h;
     if (this.isImmersive) {
-      if (typeof this.camera.clearViewOffset === 'function') {
-        this.camera.clearViewOffset();
-      }
-      this.camera.aspect = w / h;
-      this.camera.updateProjectionMatrix();
+      this.camera.clearViewOffset();
       return;
     }
-
-    let offX = 0;
-    // Calibrated optical vertical elevation compensation (accounts for UI asymmetry and 3D perspective pitch)
-    let offY = 56;
-
-    if (typeof document !== 'undefined') {
-      const overlay = document.getElementById('center-viewport-overlay');
-      if (overlay) {
-        const rect = overlay.getBoundingClientRect();
-        if (rect.width > 0 && rect.height > 0) {
-          const apertureCenterX = rect.left + rect.width / 2;
-          const apertureCenterY = rect.top + rect.height / 2;
-          offX = (w / 2) - apertureCenterX;
-          // Compensate for asymmetrical top/bottom UI bars and perspective pitch foreshortening to raise shape into space
-          offY = (h / 2) - apertureCenterY + 48;
-        }
-      }
-    }
-
+    const offX = (w - width) / 2 - (rect?.left || 0);
+    const lift = voice ? 0.05 * h * this.camera.zoom : Math.min(48, 0.10 * h * this.camera.zoom);
+    const offY = (h - height) / 2 - (rect?.top || 0) + lift;
     this.camera.setViewOffset(w, h, offX, offY, w, h);
   }
 
-  private setupResizeListener(): void {
-    this.resizeHandler = () => {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      this.camera.aspect = w / h;
-      this.updateViewportOffset();
-      this.camera.updateProjectionMatrix();
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-      this.renderer.setSize(w, h);
-      this.composer?.setSize?.(w, h);
-      this.volumetricChladni.resize(w, h);
-    };
-    window.addEventListener('resize', this.resizeHandler);
-  }
+  private resizeHandler = (): void => {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.updateViewportOffset();
+    const canvas = this.renderer.domElement;
+    if (!w || !h || (canvas.width === w && canvas.height === h)) return;
+    this.renderer.setSize(w, h);
+    this.composer?.setSize(w, h);
+    this.volumetricChladni.resize(w, h);
+  };
 
   private animate = (): void => {
-    requestAnimationFrame(this.animate);
+    if (this.isDisposed) return;
+    this.animFrameId = requestAnimationFrame(this.animate);
 
     const time = this.clock.getElapsedTime();
-    const rawDt = this.lastAnimTime > 0 ? Math.min(0.1, time - this.lastAnimTime) : 0.016;
-    const dt = rawDt;
+    const dt = this.lastAnimTime > 0 ? Math.min(0.1, time - this.lastAnimTime) : 0.016;
     this.lastAnimTime = time;
 
     const isCymaticsView = this.currentStyle === 'cymatics' || this.currentStyle === 'cymatics-2d';
     // Playback rate changes the source content, not elapsed physical time.
-    const sourceDt = rawDt;
-    const simDt = sourceDt;
-    this.audioTime += sourceDt;
-    this.simTime += simDt;
-
-    this.audioEngine?.update(this.audioTime);
-
-    // Physical modal oscillator bank driven by live time-domain PCM signal
-    const pcmData = this.audioEngine ? this.audioEngine.getTimeDomainData() : new Float32Array(1024);
-    this.modalOscillatorBank.update(sourceDt, pcmData);
+    this.audioTime += dt;
+    this.simTime += dt;
+    this.audioEngine.update(this.audioTime);
+    if (this.audioEngine.analyzer) {
+      this.modalOscillatorBank.update(dt, this.audioEngine.getTimeDomainData());
+    }
 
     // Telemetry FPS calculation
     this.frameCount++;
@@ -822,7 +842,7 @@ export class VisualizerEngine {
     const fundamentalHz = this.audioEngine.getFundamentalFrequency();
 
     // Sync provenance badge to active visualizer style & physics mode
-    if (this.currentStyle === 'cymatics' || this.currentStyle === 'cymatics-2d') {
+    if (isCymaticsView) {
       if (this.engineMode === 'physical') {
         this.provenanceBadge.setProvenance('ANALYTIC');
       } else if (this.engineMode === 'hybrid') {
@@ -844,45 +864,6 @@ export class VisualizerEngine {
       } else {
         this.tempShockwaves[i].set(0, 0, 0, 0);
       }
-    }
-
-    // Update 3D visual components
-    if (this.groundGridVisible) {
-      this.scientificGroundDatum.update(this.camera);
-    }
-
-    this.cymaticsMesh.update(this.simTime, this.tempVBands03, this.tempVBands45, fundamentalHz, simDt, this.camera);
-    this.cymaticsPlateMesh.update(this.simTime, this.tempVBands03, this.tempVBands45, fundamentalHz, simDt, this.camera);
-    this.volumetricChladni.update(this.simTime, this.tempVBands03, this.tempVBands45, fundamentalHz, this.camera);
-    const spatialActive = isCymaticsView && this.energyViewEnabled && this.cymaticsLayers.trap
-      && this.gpuAcousticParticles.getChamberGeometry() === 'cube' && !this.getFieldMode()
-      && this.gpuAcousticParticles.getChladniMode() === 'normal';
-    this.spatialPressureVolume.group.visible = spatialActive;
-    if (isCymaticsView) this.gpuAcousticParticles.setVisible(this.cymaticsLayers.trap && !spatialActive);
-    this.fieldAverageNote.hidden = !isCymaticsView || !this.energyViewEnabled;
-    const note = spatialActive
-      ? `Cube field · mean p² over ${this.getEnergyWindowMs()} ms · quiet regions glow${this.cymaticsLayers.plate || this.cymaticsLayers.droplet ? ' · other layers live' : ''}`
-      : 'Average: enclosed cube 3D Trap, Nodes only. This selection remains live.';
-    if (this.fieldAverageNote.textContent !== note) this.fieldAverageNote.textContent = note;
-    const activeModes = this.cymaticsMesh.getModes();
-    this.gpuAcousticParticles.setModalNumbers(activeModes.x, activeModes.y, activeModes.z);
-    if (spatialActive) {
-      this.spatialPressureVolume.update(this.simTime, activeModes, this.tempVBands03,
-        this.gpuAcousticParticles.getChamberSize(), this.fieldAverageWindow / 1000, this.camera);
-    }
-    if (this.gpuAcousticParticles.isVisible()) {
-      this.gpuAcousticParticles.update(this.simTime, simDt, this.tempVBands03, this.tempVBands45, this.tempShockwaves, fundamentalHz);
-    }
-    if (this.chamberEnclosure.isVisible()) {
-      this.chamberEnclosure.update(this.simTime, simDt, this.tempVBands03, this.tempVBands45, this.camera);
-    }
-    this.bioAcousticResonator.update(this.simTime, simDt, this.camera, this.tempVBands03);
-    this.acousticTherapyLab.update(this.simTime, simDt, this.camera, this.tempVBands03);
-    this.nobelDiscoveryLab.update(this.simTime, simDt, this.camera, this.tempVBands03);
-
-    if (this.audioEngine.voiceBiometrics) {
-      const voiceReport = this.audioEngine.voiceBiometrics.update();
-      this.vocalBiometricsLab.update(simDt, this.simTime, this.camera, voiceReport);
     }
 
     // 6-DOF Harmonic Recoil Spring Dynamics (Triggered on Audio Shockwaves)
@@ -925,8 +906,9 @@ export class VisualizerEngine {
       const isVoice = this.currentStyle === 'voice-biometrics';
       const isNobel = this.currentStyle === 'nobel-lab';
       const isSorter = isBio && this.bioAcousticResonator.getViewMode() === 'microfluidic-sorter';
-      const radius = isCymatics ? 8.6 : isPlate ? 8.2 : isSorter ? 18.5 : isTherapy ? 8.2 : isBio ? 6.8 : isVoice ? 7.6 : isNobel ? 7.8 : 9.5;
-      const targetY = isSorter ? 0.0 : (isCymatics || isPlate || isBio || isTherapy || isVoice || isNobel) ? 0.45 : 0.0;
+      const round = this.gpuAcousticParticles.getChamberGeometry() !== 'cube' && !this.getFieldMode();
+      const radius = isCymatics ? (round ? 5.9 : 8.6) : isPlate ? 5.4 : isSorter ? 18.5 : isTherapy ? 8.2 : isBio ? 6.8 : isVoice ? 7.6 : isNobel ? 7.8 : 9.5;
+      const targetY = isSorter || isPlate ? 0 : 0.45;
 
       // Camera Choreography
       if (isSorter) {
@@ -956,10 +938,10 @@ export class VisualizerEngine {
         this.controls.target.set(0, targetY, 0);
       } else {
         // 6-DOF Harmonic Lissajous Path Choreography for Central Single-Stage Systems
-        const baseAngle = time * (isCymaticsView ? 0.035 : 0.10) * this.autoRotateSpeed;
+        const baseAngle = (isCymaticsView ? 0.36 : 0) + time * (isCymaticsView ? 0.035 : 0.10) * this.autoRotateSpeed;
         const lissX = Math.sin(baseAngle) * radius + Math.sin(time * 0.23) * (isCymaticsView ? 0 : 0.25);
         const lissZ = Math.cos(baseAngle) * radius + Math.cos(time * 0.19) * (isCymaticsView ? 0 : 0.25);
-        const baseHeight = isCymatics ? 2.4 : isPlate ? 3.4 : isTherapy ? 2.2 : isBio ? 1.6 : isNobel ? 2.2 : 3.2;
+        const baseHeight = isCymatics ? targetY + radius * Math.tan(0.30) : isPlate ? 4.8 : isTherapy ? 2.2 : isBio ? 1.6 : isNobel ? 2.2 : 3.2;
         const lissY = baseHeight + (isCymaticsView ? 0 : Math.sin(time * 0.15) * 0.30 + Math.cos(time * 0.31) * 0.15);
 
         this.camera.position.set(
@@ -974,14 +956,56 @@ export class VisualizerEngine {
       this.controls.update();
     }
 
-    if (spatialActive) this.spatialPressureVolume.syncCamera(this.camera);
-
-    // Calibrated post-processed rendering (120 FPS tuned bloom + ACES Filmic tonemapping)
-    if (this.composer) {
-      this.composer.render();
-    } else if (this.renderer && typeof this.renderer.render === 'function') {
-      this.renderer.render(this.scene, this.camera);
+    // Update camera-dependent shaders after the orbit moves.
+    if (this.groundGridVisible) {
+      this.scientificGroundDatum.update(this.camera);
     }
+
+    // The trap shares the droplet's audio-driven modes even when the droplet is hidden.
+    if (isCymaticsView && (this.cymaticsLayers.droplet || this.cymaticsLayers.trap)) {
+      this.cymaticsMesh.update(this.simTime, this.tempVBands03, this.tempVBands45, fundamentalHz, dt, this.camera);
+    }
+    this.cymaticsPlateMesh.update(this.simTime, this.tempVBands03, this.tempVBands45, fundamentalHz, dt, this.camera);
+    if (this.volumetricChladni.group.visible) {
+      this.volumetricChladni.update(this.simTime, this.tempVBands03, this.tempVBands45, fundamentalHz, this.camera);
+    }
+    const spatialActive = isCymaticsView && this.energyViewEnabled && this.cymaticsLayers.trap
+      && this.gpuAcousticParticles.getChamberGeometry() === 'cube' && !this.getFieldMode()
+      && this.gpuAcousticParticles.getChladniMode() === 'normal';
+    this.spatialPressureVolume.group.visible = spatialActive;
+    if (isCymaticsView) this.gpuAcousticParticles.setVisible(this.cymaticsLayers.trap && !spatialActive);
+    const activeModes = this.cymaticsMesh.getModes();
+    if (spatialActive) {
+      // The animation step is capped for stability. An observation window needs
+      // the actual interval, including dropped frames and background tabs.
+      this.spatialPressureVolume.update(time, activeModes, this.tempVBands03,
+        this.gpuAcousticParticles.getChamberSize(), this.fieldAverageWindow / 1000, this.camera);
+    }
+    const hideNote = !isCymaticsView || !this.energyViewEnabled || this.isImmersive;
+    if (this.fieldAverageNote.hidden !== hideNote) this.fieldAverageNote.hidden = hideNote;
+    if (!hideNote) {
+      const covered = Math.round(this.spatialPressureVolume.average.coverageSeconds * 1000);
+      const note = !spatialActive ? 'Live view. Averaging needs cube particles set to Nodes.'
+        : !covered ? 'Live cube · waiting for a second sample'
+        : `Cube average · ${covered} ms · quiet regions glow${this.cymaticsLayers.plate || this.cymaticsLayers.droplet ? ' · other layers live' : ''}`;
+      if (this.fieldAverageNote.textContent !== note) this.fieldAverageNote.textContent = note;
+    }
+    if (this.gpuAcousticParticles.isVisible()) {
+      this.gpuAcousticParticles.setModalNumbers(activeModes.x, activeModes.y, activeModes.z);
+      this.gpuAcousticParticles.update(this.simTime, dt, this.tempVBands03, this.tempVBands45, this.tempShockwaves, fundamentalHz);
+    }
+    if (this.chamberEnclosure.isVisible()) {
+      this.chamberEnclosure.update(this.simTime, dt, this.tempVBands03, this.tempVBands45, this.camera);
+    }
+    if (this.activeLab instanceof VocalBiometricsLab) {
+      if (this.audioEngine.voiceBiometrics) {
+        this.activeLab.update(dt, this.simTime, this.camera, this.audioEngine.voiceBiometrics.update());
+      }
+    } else {
+      this.activeLab?.update(this.simTime, dt, this.camera, this.tempVBands03);
+    }
+
+    this.renderScene();
   };
 
   public dispose(): void {
@@ -990,13 +1014,13 @@ export class VisualizerEngine {
       cancelAnimationFrame(this.animFrameId);
       this.animFrameId = null;
     }
-    if (this.resizeHandler) {
-      window.removeEventListener('resize', this.resizeHandler);
-      this.resizeHandler = null;
-    }
+    window.removeEventListener('resize', this.resizeHandler);
+    this.viewportObserver?.disconnect();
+    this.controls.dispose();
 
     try {
       this.provenanceBadge?.destroy?.();
+      if (this.scene.background instanceof THREE.Texture) this.scene.background.dispose();
       this.cymaticsMesh?.dispose();
       this.cymaticsPlateMesh?.dispose();
       this.volumetricChladni?.dispose();
@@ -1004,12 +1028,15 @@ export class VisualizerEngine {
       this.spatialPressureVolume?.dispose();
       this.fieldAverageNote?.remove();
       this.chamberEnclosure?.dispose();
-      this.bioAcousticResonator?.dispose();
-      this.acousticTherapyLab?.dispose();
-      this.vocalBiometricsLab?.dispose();
-      this.nobelDiscoveryLab?.dispose();
-      this.renderer?.dispose();
+      this.scientificGroundDatum.dispose();
+      this.bio?.dispose();
+      this.therapy?.dispose();
+      this.voice?.dispose();
+      this.discovery?.dispose();
+      this.composer?.passes.forEach(pass => pass.dispose());
       this.composer?.dispose();
+      this.renderer.dispose();
+      this.renderer.domElement.remove();
     } catch (e) {
       console.warn('Error during visualizer engine disposal', e);
     }

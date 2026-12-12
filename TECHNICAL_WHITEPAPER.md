@@ -1,8 +1,9 @@
 # SoundForm 3D — Computational Acoustics, Volumetric Wave Mechanics & Real-Time Vocal DSP Engine
 ## Scientific & Technical Whitepaper
 
+> **Archived design notes.** This document records early experiments and goals. It has no clinical validation and provides no guidance for diagnosis or treatment. For the current studio, supported inputs and limits of the visual model, see the [user guide](./README.md).
+
 **Platform Architecture:** WebGL2 / GLSL + Web Audio API + TypeScript  
-**Target Performance:** 60–120 FPS Real-Time Browser Rendering, Zero Garbage Collection Processing  
 **Core Domains:** Volumetric Helmholtz Standing Waves, Gor'kov Acoustic Radiation Force Fields, Rayleigh Capillary Droplet Eigenmodes, Real-Time Sub-Sample Vocal DSP (YIN & LPC-16 Levinson-Durbin), Bio-Acoustic Oncology, Non-Thermal Histotripsy, and Nobel Mechanomedicine.
 
 ---
@@ -182,14 +183,6 @@ Exploits the $E_{\text{sen}} \sim 14.5\text{ kPa}$ vs $E_{\text{young}} \sim 2.8
 
 ---
 
-## 8. Summary of Architectural Verification
+## 8. Verification
 
-| Verification Vector | Standard / Target | Achieved Status |
-| :--- | :--- | :--- |
-| **TypeScript Type Safety** | 0 TS errors under strict compilation | **PASSED** (`tsc --noEmit` & `npm run build`) |
-| **Automated Unit Test Suite** | 100% Pass Rate in Vitest | **65 / 65 Tests Passing** |
-| **Rendering Framerate** | 60–120 FPS on standard WebGL2 hardware | **120 FPS Verified** |
-| **Garbage Collection (Audio)** | Zero memory allocations in audio render loop | **Pre-allocated Float32Array Buffers** |
-
----
-*SoundForm 3D — Computational Acoustics & Volumetric Wave Engine.*
+[Build and browser checks](https://github.com/quinnwins/cymatics-3d/actions/workflows/validate.yml) cover the software. Rendering speed depends on the device, display size and scene. The checks establish neither physical accuracy nor clinical efficacy.

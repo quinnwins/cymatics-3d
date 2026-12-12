@@ -36,14 +36,22 @@ export class SpatialPressureAverage {
         if (first.duration < 1e-10) this.history.shift();
       }
     }
-    this.previous = Float32Array.from(pressure, value => value * value);
+    // The sampler hands off one grid per observation. Build the square in
+    // a tight loop without the intermediate iterator used by TypedArray.from.
+    this.previous = new Float32Array(this.pointCount);
+    for (let i = 0; i < this.pointCount; i++) this.previous[i] = pressure[i] * pressure[i];
     this.previousTime = time;
     this.calculate();
   }
 
   private calculate(): void {
-    this.meanSquare.fill(0);
     this.coverageSeconds = Math.min(this.retained, this.windowSeconds);
+    if (!this.coverageSeconds && this.previous) {
+      // A single observation is a live sample. No interval has been measured yet.
+      this.meanSquare.set(this.previous);
+      return;
+    }
+    this.meanSquare.fill(0);
     let remaining = this.coverageSeconds;
     for (let i = this.history.length - 1; i >= 0 && remaining > 1e-10; i--) {
       const { duration, square } = this.history[i];

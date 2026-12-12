@@ -14,10 +14,10 @@ describe('VoiceTelemetryHUD UI Component', () => {
   it('should instantiate and render the container element', () => {
     const el = hud.getElement();
     expect(el).toBeDefined();
-    expect(el.innerHTML).toContain('Voice Telemetry');
+    expect(el.querySelector('#hud-patient-pitch')?.textContent).toBe('—');
   });
 
-  it('should support switching between patient and clinician modes', () => {
+  it('should support switching between overview and detailed readings', () => {
     hud.setMode('patient');
     const patientPanel = hud.getElement().querySelector('#hud-patient-panel') as HTMLElement;
     const clinicianPanel = hud.getElement().querySelector('#hud-clinician-panel') as HTMLElement;

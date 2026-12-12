@@ -18,18 +18,19 @@ export interface DemoTrack {
 export class DemoAudioGenerator {
   private ctx: AudioContext;
   private masterGain: GainNode;
-  private activeTrackId: string | null = null;
+  private activeTrack: DemoTrack | null = null;
   private lastTrackId: string = 'cosmic-odyssey';
   private isRunning = false;
   private stepTimer: number | null = null;
   private stepIndex = 0;
+  private nextStepTime = 0;
 
-  // Cached reusable noise buffers for high-performance zero-GC synthesis
+  // Reusable noise buffers for percussion and swells
   private whiteNoiseBuffer: AudioBuffer | null = null;
   private pinkNoiseBuffer: AudioBuffer | null = null;
 
   // Active voice nodes for cleanup and memory safety
-  private activeNodes: (AudioNode & { stop?: (when?: number) => void })[] = [];
+  private activeVoices = new Map<AudioScheduledSourceNode, AudioNode[]>();
   private playbackSpeed: number = 1.0;
 
   public static readonly TRACKS: DemoTrack[] = [
@@ -172,7 +173,15 @@ export class DemoAudioGenerator {
     this.ctx = audioContext;
     this.masterGain = this.ctx.createGain();
     this.masterGain.gain.setValueAtTime(0.8, this.ctx.currentTime);
-    this.masterGain.connect(destination);
+    // Kick drums and layered chords can peak above full scale, especially at 2×.
+    const compressor = this.ctx.createDynamicsCompressor();
+    compressor.threshold.value = -8;
+    compressor.knee.value = 6;
+    compressor.ratio.value = 12;
+    compressor.attack.value = 0.001;
+    compressor.release.value = 0.12;
+    this.masterGain.connect(compressor);
+    compressor.connect(destination);
     this.initNoiseBuffers();
   }
 
@@ -213,62 +222,82 @@ export class DemoAudioGenerator {
   }
 
   public setPlaybackSpeed(speed: number): void {
-    const clamped = Math.max(0.1, Math.min(4.0, speed));
+    const clamped = Math.max(0.1, Math.min(4, speed));
     if (this.playbackSpeed === clamped) return;
+    const now = this.ctx.currentTime;
+    const remaining = Math.max(0, this.nextStepTime - now);
+    this.nextStepTime = now + remaining * this.playbackSpeed / clamped;
     this.playbackSpeed = clamped;
+  }
 
-    if (this.isRunning && this.activeTrackId) {
-      if (this.stepTimer !== null) {
-        clearInterval(this.stepTimer);
-        this.stepTimer = null;
-      }
-      const track = DemoAudioGenerator.TRACKS.find(t => t.id === this.activeTrackId) || DemoAudioGenerator.TRACKS[0];
-      const intervalMs = (60 / (track.bpm * this.playbackSpeed) / 4) * 1000;
-      this.stepTimer = window.setInterval(() => {
-        if (!this.isRunning) return;
-        this.tickStep(track.id, this.stepIndex);
-        this.stepIndex = (this.stepIndex + 1) % 64;
-      }, intervalMs);
+  public play(trackId = this.lastTrackId): void {
+    this.stop();
+    this.activeTrack = DemoAudioGenerator.TRACKS.find(t => t.id === trackId) ?? DemoAudioGenerator.TRACKS[0];
+    this.lastTrackId = this.activeTrack.id;
+    this.stepIndex = 0;
+    this.nextStepTime = this.ctx.currentTime;
+    this.startClock();
+  }
+
+  private startClock(): void {
+    this.isRunning = true;
+    this.scheduleAhead();
+    this.stepTimer = window.setInterval(() => this.scheduleAhead(), 25);
+  }
+
+  private scheduleAhead(): void {
+    if (!this.activeTrack || !this.isRunning) return;
+    const now = this.ctx.currentTime;
+    const stepSeconds = 15 / (this.activeTrack.bpm * this.playbackSpeed);
+    // The audio clock, not the UI timer, determines when each note sounds.
+    // After a long stall, continue once instead of layering overdue notes.
+    this.nextStepTime = Math.max(now, this.nextStepTime);
+    while (this.nextStepTime < now + 0.1) {
+      this.tickStep(this.activeTrack.id, this.stepIndex, this.nextStepTime);
+      this.stepIndex = (this.stepIndex + 1) % 64;
+      this.nextStepTime += stepSeconds;
     }
   }
 
-  public play(trackId?: string): void {
-    const selectedId = trackId || this.lastTrackId || 'cosmic-odyssey';
-    this.stop();
-    this.activeTrackId = selectedId;
-    this.lastTrackId = selectedId;
-    this.isRunning = true;
-    this.stepIndex = 0;
-
-    const track = DemoAudioGenerator.TRACKS.find(t => t.id === selectedId) || DemoAudioGenerator.TRACKS[0];
-    const intervalMs = (60 / (track.bpm * this.playbackSpeed) / 4) * 1000; // 16th notes scaled by playbackSpeed
-
-    this.stepTimer = window.setInterval(() => {
-      if (!this.isRunning) return;
-      this.tickStep(track.id, this.stepIndex);
-      this.stepIndex = (this.stepIndex + 1) % 64;
-    }, intervalMs);
-  }
-
-  public stop(): void {
+  private stopClock(): void {
     this.isRunning = false;
     if (this.stepTimer !== null) {
       clearInterval(this.stepTimer);
       this.stepTimer = null;
     }
-    this.activeNodes.forEach(node => {
-      try {
-        if (typeof node.stop === 'function') node.stop();
-        node.disconnect();
-      } catch {}
-    });
-    this.activeNodes = [];
-    this.activeTrackId = null;
   }
 
-  private tickStep(trackId: string, step: number): void {
-    const now = this.ctx.currentTime;
+  public getIsPaused(): boolean {
+    return !!this.activeTrack && !this.isRunning;
+  }
 
+  public pause(): void {
+    if (!this.isRunning) return;
+    this.stopClock();
+    // Demos are the sole active source. Freeze sustained notes as well as the beat.
+    void this.ctx.suspend();
+  }
+
+  public resume(): void {
+    if (!this.getIsPaused()) return;
+    void this.ctx.resume();
+    this.startClock();
+  }
+
+  public stop(): void {
+    const wasPaused = this.getIsPaused();
+    this.stopClock();
+    for (const [source, nodes] of this.activeVoices) {
+      source.onended = null;
+      source.stop();
+      nodes.forEach(node => node.disconnect());
+    }
+    this.activeVoices.clear();
+    this.activeTrack = null;
+    if (wasPaused) void this.ctx.resume();
+  }
+
+  private tickStep(trackId: string, step: number, now: number): void {
     switch (trackId) {
       // Cosmic & Ambient
       case 'cosmic-odyssey':
@@ -457,7 +486,7 @@ export class DemoAudioGenerator {
     // Melodic Micro-stabs (C Dorian: 130.81, 155.56, 196.00, 233.08)
     if (step % 8 === 0 || step % 8 === 3) {
       const notes = [130.81, 155.56, 196.00, 233.08];
-      this.triggerPluckLead(notes[(step / 3) % notes.length] * 2, 0.15, 0.3, now);
+      this.triggerPluckLead(notes[Math.floor(step / 3) % notes.length] * 2, 0.15, 0.3, now);
     }
   }
 
@@ -1111,6 +1140,7 @@ export class DemoAudioGenerator {
     filter.connect(gain);
     gain.connect(this.masterGain);
 
+    noise.loop = true;
     noise.start(now);
     noise.stop(now + duration);
     this.trackVoice(noise, filter, gain);
@@ -1220,31 +1250,13 @@ export class DemoAudioGenerator {
     });
   }
 
-  private trackVoice(source: AudioNode, ...extraNodes: AudioNode[]): void {
-    const allVoiceNodes = [source, ...extraNodes];
-    this.activeNodes.push(...allVoiceNodes);
-
-    const cleanup = () => {
-      allVoiceNodes.forEach(node => {
-        try {
-          if (typeof (node as any).stop === 'function') (node as any).stop();
-          node.disconnect();
-        } catch {}
-      });
-      this.activeNodes = this.activeNodes.filter(n => !allVoiceNodes.includes(n));
+  private trackVoice(source: AudioScheduledSourceNode, ...extraNodes: AudioNode[]): void {
+    const nodes = [source, ...extraNodes];
+    this.activeVoices.set(source, nodes);
+    source.onended = () => {
+      nodes.forEach(node => node.disconnect());
+      this.activeVoices.delete(source);
     };
-
-    if ('onended' in source) {
-      (source as any).onended = cleanup;
-    }
-
-    if (this.activeNodes.length > 128) {
-      const old = this.activeNodes.shift();
-      try {
-        if (old && typeof (old as any).stop === 'function') (old as any).stop();
-        old?.disconnect();
-      } catch {}
-    }
   }
 
   public getIsRunning(): boolean {
@@ -1252,7 +1264,7 @@ export class DemoAudioGenerator {
   }
 
   public getActiveTrackId(): string {
-    return this.activeTrackId || this.lastTrackId || 'cosmic-odyssey';
+    return this.lastTrackId;
   }
 
   public getLastTrackId(): string {

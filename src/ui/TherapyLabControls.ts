@@ -8,7 +8,6 @@
  * - Holland/Caltech 11th-Harmonic Heterodyne Fatigue Modulation.
  * - Clinical AFM Human Cancer Selector (Glioblastoma, Pancreatic, Breast, Osteosarcoma).
  * - Dual View: Single Co-Culture Pair vs 3D Multicellular Spheroid Cluster.
- * - 1-Click IEC 61102 Clinical Protocol & SOP Exporter.
  */
 
 import * as THREE from 'three';
@@ -16,7 +15,6 @@ import { AudioEngine } from '../audio/AudioEngine';
 import { VisualizerEngine } from '../visualizer/VisualizerEngine';
 import { TherapyExperiment } from '../visualizer/AcousticTherapyLab';
 import { OncotripsyPhysics } from '../math/OncotripsyPhysics';
-import { ClinicalProtocolExporter } from './ClinicalProtocolExporter';
 import { EngineMode } from './Header';
 
 export class TherapyLabControls {
@@ -92,15 +90,6 @@ export class TherapyLabControls {
             </div>
           </div>
 
-          <!-- Top Export SOP Action Button -->
-          <button
-            id="btn-export-clinical-sop"
-            title="Export IEC 61102 Clinical Protocol & SOP"
-            class="glass-btn px-2.5 py-1.5 rounded-xl text-xs font-semibold text-cyan-300 hover:text-white border border-cyan-500/30 hover:bg-cyan-500/20 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer shrink-0"
-          >
-            <svg class="w-3.5 h-3.5 text-cyan-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-            <span class="text-[11px] font-medium">Protocol</span>
-          </button>
         </div>
 
         <!-- View Toggle -->
@@ -121,8 +110,8 @@ export class TherapyLabControls {
       <!-- 8 Experiment Modalities Grid -->
       <div class="flex flex-col gap-1.5">
         <div class="flex items-center justify-between">
-          <span class="text-[10px] font-semibold text-slate-300">Therapy Modalities:</span>
-          <span class="text-[9px] font-mono text-cyan-400">8 Active Protocols</span>
+          <span class="text-[10px] font-semibold text-slate-300">Illustrations</span>
+          <span class="text-[9px] font-mono text-cyan-400">8 illustrations</span>
         </div>
         <div class="grid grid-cols-2 gap-1.5" id="experiment-tabs-grid">
           <button data-experiment="phase-cancel" class="tab-exp-btn text-left p-2 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
@@ -195,8 +184,8 @@ export class TherapyLabControls {
       <!-- Human Cancer Model Selector -->
       <div class="flex flex-col gap-1.5">
         <div class="flex items-center justify-between">
-          <span class="text-[10px] font-semibold text-slate-300">Target Cancer Cell Line:</span>
-          <span class="text-[9px] font-mono text-rose-400 font-bold">AFM Elasticity Calibrated</span>
+          <span class="text-[10px] font-semibold text-slate-300">Sample model</span>
+          <span class="text-[9px] font-mono text-rose-400 font-bold">Model values</span>
         </div>
         <div class="grid grid-cols-2 gap-1.5">
           ${profiles
@@ -394,19 +383,6 @@ export class TherapyLabControls {
   }
 
   private bindEvents(): void {
-    // 0. Export Clinical SOP Protocol
-    this.container.querySelector('#btn-export-clinical-sop')?.addEventListener('click', () => {
-      ClinicalProtocolExporter.downloadClinicalProtocol(
-        this.currentTumorId,
-        this.currentExperiment,
-        this.frequencyHz,
-        this.phaseDeg,
-        this.acousticPower,
-        this.isHeterodyneActive,
-        this.isAntiPhaseActive
-      );
-    });
-
     // 1. View Mode Buttons
     this.container.querySelector('#view-single-pair')?.addEventListener('click', () => {
       this.viewMode = 'co-culture-pair';

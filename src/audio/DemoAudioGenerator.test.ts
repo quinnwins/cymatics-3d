@@ -4,8 +4,18 @@ import { DemoAudioGenerator, DemoTrack } from './DemoAudioGenerator';
 class MockAudioContext {
   public state = 'running';
   public sampleRate = 44100;
-  public currentTime = 0;
+  private startTime = Date.now();
+  public get currentTime() {
+    return (Date.now() - this.startTime) / 1000;
+  }
   public destination = {};
+
+  public createDynamicsCompressor() {
+    return {
+      threshold: {}, knee: {}, ratio: {}, attack: {}, release: {},
+      connect: vi.fn(),
+    };
+  }
 
   public createGain() {
     return {

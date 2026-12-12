@@ -1,153 +1,72 @@
 # SoundForm 3D
-### See sound as matter, space, and resonance.
 
-[![Validate SoundForm](https://github.com/quinnwins/cymatics-3d/actions/workflows/validate.yml/badge.svg)](https://github.com/quinnwins/cymatics-3d/actions/workflows/validate.yml)
-[![WebGL2](https://img.shields.io/badge/WebGL2-GPU_Cymatics-purple.svg)](./src/visualizer/)
-[![Web Audio](https://img.shields.io/badge/Web_Audio-Live_DSP-cyan.svg)](./src/audio/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-Strict-blue.svg)](./src/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+Press **Play** to watch the bass in *Cosmic Odyssey* bend a floating droplet. Turn off the droplet and particles to see where grains collect on the vibrating plate. Then switch to **Frequencies**, try a steady tone, and compare the shapes.
 
-<p align="center">
-  <img src="./assets/soundform-showcase.gif" alt="SoundForm 3D — Real-time 3D cymatics and acoustic resonance streaming M83's Midnight City" width="100%" />
-</p>
+![SoundForm playing its built-in Cosmic Odyssey track in immersive view](./assets/soundform-showcase.gif)
 
-Play any song. Speak into your mic. Dial in a pure frequency.
+[Music Studio](./assets/soundform-music-studio.png) · [Frequencies](./assets/soundform-frequency-lab.png) · [Immersive view](./assets/soundform-immersive-cymatics.png) · [Build checks](https://github.com/quinnwins/cymatics-3d/actions/workflows/validate.yml)
 
-SoundForm turns the audio into three physical simulations running simultaneously — a vibrating metal plate where sand clusters into Chladni patterns, a levitating fluid droplet that breathes and deforms to the bass, and over 130,000 glowing particles trapped inside acoustic standing waves. All of it real-time, all of it reactive, all of it running in your browser.
+## Start listening
 
----
+The app opens silently. Use **Music Studio** for songs, **Frequencies** for tones, or **Tour** for a guided introduction. On small screens, tap **Audio controls** or **Scene controls** to open one panel at a time.
 
-## What Happens When You Hit Play
+| Sound source | How to use it | Drives the scene |
+| --- | --- | --- |
+| Tracks | Pick one of 15 locally generated loops. Search by title, style or tempo. | Yes |
+| Open file | Choose an audio file or drop it into the studio. Drag the playhead to jump to a different part. Format support depends on the browser. | Yes |
+| Microphone | Select **Microphone**, then **Start microphone** and allow access. Stop it from the player or switch sources. | Yes |
+| Frequencies | Enter a pitch from 20 Hz to 20 kHz, pick a preset, mix harmonics or adjust the difference between the left and right channels. | Yes |
+| Apple Music | Choose a suggestion or search the US catalog. Play a 30-second preview where available, or follow the link to the iTunes Store. | No |
+| Spotify | Filter the picks or paste an `open.spotify.com` track, album or playlist link or a Spotify URI. Choose the item and press Play in Spotify’s player. **Search all of Spotify** opens Spotify. | No |
 
-**Three things appear at once:**
+Apple Music and Spotify play separately from the animation. SoundForm keeps their audio out of the spectrum, the visualizer and downloads. Preview availability depends on the service and region. Spotify controls playback in its own embedded player. The standard setup uses public previews and requires no developer credentials. A host with MusicKit already configured can also offer previews from an authorized Apple Music library.
 
-- 🪨 **A vibrating sand plate** — Sound shakes a metal surface and thousands of sand grains migrate into the exact geometric patterns that Ernst Chladni discovered in 1787. Change the frequency and the mandala reshapes itself.
+See [Apple’s preview terms](https://performance-partners.apple.com/search-api) and [Spotify’s widget terms](https://developer.spotify.com/personal/documentation/embeds/terms).
 
-- 💧 **A levitating fluid droplet** — A 10,000-vertex liquid sphere floats at the center of the chamber, its surface rippling with spherical harmonics. Sub-bass makes it breathe. Mids sculpt quadrupole lobes. Highs carve star shapes into its skin.
+## Explore the scene
 
-- ✨ **A particle cloud trapped by sound** — Up to 262k particles respond to acoustic radiation forces, clustering at the quiet nodes (or the loud antinodes — you pick). Watch them physically migrate through Stokes drag or snap instantly into the standing wave pattern.
+- Drag to rotate. Scroll or pinch to zoom. **Reset scene** restores the starting view without interrupting your track.
+- Switch between sphere, cube and cylinder. Toggle particles, fluid droplet and sand plate independently. Try different palettes, camera positions or particle counts.
+- Press **Space** to play or pause, **I** for immersive view and **Esc** to return. During the tour, use **←** and **→** to move between chapters. Focused controls keep their usual keyboard actions.
+- Use the camera button to save a picture of the scene. The download menu saves settings or, in Voice studio, a snapshot of the acoustic readings. Voice downloads label the source as simulated or microphone input.
 
-All three react together inside a resonator chamber that you can switch between Cube, Cylinder, and Sphere geometries.
+The labs are illustrations. Their animations and voice measurements cannot diagnose or treat a health condition.
 
-<p align="center">
-  <img src="./assets/soundform-immersive-cymatics.png" alt="Immersive Mode — the levitating droplet and particle shells in deep space" width="100%" />
-</p>
-<p align="center"><em>Press <code>I</code> for Zen Immersive Mode — everything disappears except the physics and the music.</em></p>
+## Privacy
 
----
+Files and microphone audio stay in the browser. SoundForm doesn’t upload or record them. Scene downloads omit audio filenames and provider metadata. Microphone access requires permission and a secure connection or localhost.
 
-## Five Ways to Feed It Sound
+Opening Apple Music contacts Apple for suggestions. Apple receives your searches and preview requests. Spotify’s player loads after you choose an item. Share-link tracking parameters are discarded. Both services can receive browser and network information and set cookies. The **?** in the sound library opens the privacy and usage notes.
 
-| Source | What You Get |
-| :--- | :--- |
-| 🎵 **Built-in Tracks** | 15 curated electronic, ambient, and sacred frequency compositions — hit play and go. |
-| 🍎 **Apple Music** | Search and stream 30-second catalog previews directly. |
-| 🟢 **Spotify** | Same deal — search, preview, visualize. |
-| 📁 **Your Own Files** | Drag in any MP3, WAV, FLAC, OGG, or AAC. Full playback with a seekable scrubber. |
-| 🎤 **Live Microphone** | Sing, play guitar, clap — the cymatics react to your voice in real time. |
+## Run locally
 
-Every source feeds the same 4096-point FFT engine that decomposes audio across six perceptual frequency bands with live pitch tracking and transient detection.
+Use Node.js 22 and a modern browser with Web Audio and WebGL 2. Desktop is the primary performance target. If 3D graphics are unavailable, the audio player still works.
 
----
-
-## Watching the patterns
-
-**Spatial-average trial:** open `/?view=field-average` to isolate the cube 3D Trap with a one-second averaging window and a stationary camera. The **Trap average** slider selects Live or a 50–1,000 ms trailing window. Live restores the original particle rendering. General startup still keeps the existing layer selection and a 200 ms window.
-
-The trial evaluates the existing cube pressure-envelope formula on a fixed **32×32×32 grid**, samples it at **up to 30 Hz**, squares each grid value, then takes a time-weighted average at each position. It does not average input bands, signed pressure, particle coordinates, or screenshots. Opposite pressure signs cannot cancel into a false quiet node. One second of actual history is retained for changing the window; startup uses available observations, and gaps over 200 ms restart the estimate. Audio, the live modal bank, and simulation time are not slowed.
-
-Only **enclosed cube / 3D Trap / Nodes** is supported by the trial. Other geometries, field mode, antinodes, and the plate/droplet stay live, with a visible notice. Longer averages can blur or eliminate moving nodes. The 3D texture uses half-float values and trilinear interpolation; finite grid detail and discrete temporal sampling limit resolution. The fixed opacity mapping makes low mean-square values luminous (`exp(-meanSquare / 0.020)`), with no forced normalization to keep a disappearing node visible. Color and opacity are display choices, not calibrated units.
-
-This is mean-square amplitude of the **existing normalized model envelope**, not laboratory pressure in pascals, full acoustic energy density, or an audio-rate carrier simulation. It retains that model's continuous mode mapping, spectrum-dependent weights, and boundary limitations. The normalized basis can persist during silence. It does not establish that every displayed mode is an exact rigid-cavity eigenmode. No particle streaming, beat jitter, or phase-driven surface motion is added to the averaged volume; a camera can still be moved independently.
-
-The prior audio-band averaging experiment has been removed; averaging its inputs did not average the spatial pattern. The earlier exported slow-view video depicts an obsolete implementation and does not demonstrate this trial.
-
-On narrow screens, **Audio controls** and **Scene controls** open one panel at a time. Desktop remains the supported performance target; phone-sized browser checks are not physical-device validation.
-
-## The Frequency Lab
-
-<p align="center">
-  <img src="./assets/soundform-frequency-lab.png" alt="Frequency Lab — 432 Hz Solfeggio matrix with 3D standing wave presets" width="100%" />
-</p>
-
-Forget music for a second — dial in a single pure frequency and watch what the standing wave looks like.
-
-- **20 Hz to 20 kHz** with precision Hz control and ±1 Hz nudge buttons
-- **Solfeggio & Sacred tunings** — one-tap 174, 285, 396, 417, 432, 528, 639, 741, 852, 963 Hz
-- **Additive harmonic drawbars** — stack overtones on top of the fundamental
-- **Stereo binaural beat engine** — detune left and right channels for brainwave entrainment
-- **3D standing wave presets** — dial the modal numbers (n, m, l) to explore Crossing Planes, Honeycomb Traps, Harmonic Cages, Crystal Resonators, and more
-
----
-
-## Sound as Medicine
-
-<p align="center">
-  <img src="./assets/soundform-sound-therapy.png" alt="Targeted Acoustic Therapy — 180° wave cancellation and oncotripsy beam visualization" width="100%" />
-</p>
-
-SoundForm includes speculative therapy visualizations modeling how focused ultrasound might interact with biological tissue:
-
-- **Wave Cancellation** — See what happens when two beams arrive 180° out of phase, cancelling pressure at a target point
-- **Oncotripsy** — Visualize resonant mechanical disruption at a cell's natural frequency
-- **Histotripsy, Sonodynamic SDT, Vortex OAM, PIEZO1 Ion Flux** — Eight therapeutic modalities with adjustable frequency, phase angle, and acoustic power
-- **Target cell lines** with calibrated AFM elasticity values (Glioblastoma, Pancreatic, Triple-Negative Breast, and more)
-
-> These are educational and speculative visualizations — not medical devices. But they're built on real published biophysics.
-
----
-
-## Keyboard Shortcuts
-
-| Key | What It Does |
-| :--- | :--- |
-| `Space` | Play / Pause |
-| `I` | Toggle Immersive Mode (hide all UI) |
-| `Esc` | Exit Immersive Mode |
-| `→` / `←` | Step through the guided Keynote Tour |
-
----
-
-## Run It Yourself
-
-```bash
-npm ci          # install dependencies
-npm run dev     # start dev server → http://localhost:3000
+```sh
+npm ci
+npm run dev
 ```
 
-```bash
-npm run build   # production bundle
-npm test        # 316 tests across 47 suites
+Open [localhost:3000](http://localhost:3000). For a production build and browser checks, run the following from the repository root.
+
+```sh
+npm test
+npm run build
+node scripts/verify-cymatics.mjs
 ```
 
----
+The browser check uses Chrome or Chromium. Set `CHROME_PATH` if needed. It clicks Play, Pause and Play again, checks audio levels, and inspects the rendered scene. Add `--providers` for an online check of both public preview players. Add `--showcase` to record the built-in track and 3D canvas to `showcase_video/soundform.webm`.
 
-## System Requirements
+## Cube averaging experiment
 
-> **🖥️ Desktop only for now.** This runs heavy real-time GPU physics — not built for phones yet.
+Open [the field trial](http://localhost:3000/?view=field-average) to isolate the cube with a stationary camera and a one-second averaging window. Regular startup uses a live sphere with all three layers visible.
 
-| | Minimum | Recommended |
-| :--- | :--- | :--- |
-| **GPU** | Any WebGL 2.0 GPU (Intel Iris, GTX 1050) | Apple Silicon, RTX 2060+, or RX 5600+ |
-| **VRAM** | 2 GB | 4 GB+ |
-| **Display** | 1280 × 800 | 1080p or 4K |
-| **Browser** | Chrome 115+, Edge, Brave, Arc | Chromium-based or Safari 16.4+ |
-| **Audio** | Speakers | Headphones (for binaural beats and wave cancellation) |
+With **Cube**, **Particles** and **Nodes** selected, **Trap average** switches between live particles and a trailing window of 50 to 1,000 ms. The label reports how much history is actually available. The plate, droplet, other shapes and antinodes stay live. Dragging the camera does not change the sampled grid.
 
----
+The experiment samples the normalized cube pressure envelope on a fixed 32 × 32 × 32 grid up to 30 times per second. It squares each sample before taking a time-weighted average at each position, so opposite signs cannot cancel. It keeps one second of observations. A gap over 200 ms restarts the estimate, with a live sample visible until the next observation. Longer windows can blur moving nodes.
 
-## Under the Hood
+A half-float 3D texture stores the mean square and its spatial gradient. Trilinear interpolation and a fixed `exp(-meanSquare / 0.020)` display curve make quiet regions glow. The finite grid, sampling rate and simplified mode shapes limit resolution. The model can display a pattern in silence. Its values are relative and have no calibration in pascals.
 
-For contributors and the curious:
+## Licenses
 
-- **Pure forward pipeline** — FFT frames drive GPU shaders directly. No intermediate textures, no lag.
-- **Zero-GC render loop** — Pre-allocated uniform buffers, no garbage collection pauses at 120 FPS.
-- **Real math** — NIST Bessel functions, Legendre spherical harmonics, and Gor'kov acoustic potentials. Not approximations.
-- **Auto-centering viewport** — The 3D scene rebalances optically when sidebars open or close so the resonator always stays visually centered.
-- **316 passing tests** + headless Chrome E2E verification on every push.
-
----
-
-## License
-
-MIT — do whatever you want with it. See [`LICENSE`](./LICENSE).
+SoundForm code is available under the [MIT license](./LICENSE). [Inter](./public/inter-license.txt) uses the SIL Open Font License. The [iTunes Store badge](https://marketing.services.apple/itunes-identity-guidelines) belongs to Apple. Apple Music, iTunes and iTunes Store are trademarks of Apple Inc. Spotify is a trademark of Spotify AB.

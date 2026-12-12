@@ -1,16 +1,4 @@
-/**
- * FormantSpaceManifold.ts
- * SoundForm 3D - Calibrated 3D IPA Vowel Space Manifold & Formant Tracker
- *
- * Implements:
- * 1. 7-Vowel Calibrated International Phonetic Alphabet (IPA) Vowel Quadrangle Manifold on Traunmüller Bark scale.
- * 2. Sleek, circular glowing Vowel Target Badges (/EE/, /OO/, /AH/, /AE/, etc.) with depth-tested perspective rendering.
- * 3. Responsive glowing Live Voice Cursor Sphere tracking the speaker's active formant coordinates.
- * 4. Dual-Hull Manifold: Outer normative healthy cage + Inner dynamic patient VSA hull morphing with FCR.
- * 5. 2D Floor Projection Contour Grid with procedural Bark divisions.
- * 6. Extruded 3D Glowing Triangle Strip Velocity Ribbon.
- */
-
+/** Vowel examples and moving cursor for the Voice studio illustration. */
 import * as THREE from 'three';
 import {
   FORMANT_CLOUD_VERTEX_SHADER,
@@ -39,9 +27,8 @@ export function mapFormantsToVisualSpace(f1: number, f2: number, f3: number): TH
 }
 
 export interface VowelTargetDef {
-  symbol: string;
   name: string;
-  wordHint: string;
+  offset: [number, number];
   f: [number, number, number];
   color: number;
 }
@@ -51,7 +38,6 @@ export class FormantSpaceManifold {
   private particleCount = 4500;
   private pointsCloud: THREE.Points;
   private outerReferenceHull: THREE.LineSegments;
-  private innerActiveHull: THREE.Mesh;
   private floorProjectionMesh: THREE.Mesh;
   private floorMaterial: THREE.ShaderMaterial;
   private trajectoryMesh: THREE.Mesh;
@@ -78,15 +64,15 @@ export class FormantSpaceManifold {
     this.group = new THREE.Group();
     this.vowelDiscsGroup = new THREE.Group();
 
-    // 1. 7 Calibrated IPA Vowel Targets
+    // Put the labels beside the targets so a moving cursor stays visible.
     const vowelDefs: VowelTargetDef[] = [
-      { symbol: '/i/',  name: 'EE', wordHint: 'See',    f: [1.45,  1.15,  0.65], color: 0x00e5ff }, // Close Front
-      { symbol: '/u/',  name: 'OO', wordHint: 'Moon',   f: [-1.25, 0.95, -0.65], color: 0xa855f7 }, // Close Back
-      { symbol: '/ɑ/',  name: 'AH', wordHint: 'Father', f: [-0.55, -1.10, -0.15], color: 0xf59e0b }, // Open Back
-      { symbol: '/æ/',  name: 'AE', wordHint: 'Cat',    f: [0.80, -0.80, -0.05], color: 0x10b981 }, // Near-Open Front
-      { symbol: '/ɔ/',  name: 'AW', wordHint: 'Law',    f: [-1.00, -0.25, -0.30], color: 0xf97316 }, // Open-Mid Back
-      { symbol: '/ɛ/',  name: 'EH', wordHint: 'Bed',    f: [0.85, -0.20,  0.03], color: 0x38bdf8 }, // Open-Mid Front
-      { symbol: '/ə/',  name: 'UH', wordHint: 'Schwa',  f: [0.25,  0.02, -0.15], color: 0xf43f5e }, // Center Neutral
+      { name: 'EE', offset: [0, 0.46], f: [1.45,  1.15,  0.65], color: 0x00e5ff }, // Close Front
+      { name: 'OO', offset: [0, 0.46], f: [-1.25, 0.95, -0.65], color: 0xa855f7 }, // Close Back
+      { name: 'AH', offset: [0, -0.46], f: [-0.55, -1.10, -0.15], color: 0xf59e0b }, // Open Back
+      { name: 'AE', offset: [0, -0.46], f: [0.80, -0.80, -0.05], color: 0x10b981 }, // Near-Open Front
+      { name: 'AW', offset: [-0.46, 0], f: [-1.00, -0.25, -0.30], color: 0xf97316 }, // Open-Mid Back
+      { name: 'EH', offset: [0.46, 0], f: [0.85, -0.20,  0.03], color: 0x38bdf8 }, // Open-Mid Front
+      { name: 'UH', offset: [0, 0.46], f: [0.25,  0.02, -0.15], color: 0xf43f5e }, // Center Neutral
     ];
 
     // Build Minimal Circular Vowel Target Badges
@@ -173,28 +159,18 @@ export class FormantSpaceManifold {
     this.liveCursorGlow.scale.set(0.65, 0.65, 1.0);
     this.liveCursorMesh.add(this.liveCursorGlow);
 
-    // 4. Dual-Hull Manifold (Normative Reference Outer Cage & Morphed Inner Hull)
+    // A single reference outline leaves the cursor and its trail unobstructed.
     const outerMat = new THREE.LineBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.12,
+      depthWrite: false,
     });
     this.outerReferenceHull = new THREE.LineSegments(
-      new THREE.WireframeGeometry(new THREE.DodecahedronGeometry(1.8, 0)),
+      new THREE.EdgesGeometry(new THREE.DodecahedronGeometry(1.8, 0)),
       outerMat
     );
     this.group.add(this.outerReferenceHull);
-
-    // Inner Active Dynamic Hull
-    const innerGeom = new THREE.DodecahedronGeometry(1.4, 0);
-    const innerMat = new THREE.MeshBasicMaterial({
-      color: 0xf43f5e,
-      wireframe: true,
-      transparent: true,
-      opacity: 0.30,
-    });
-    this.innerActiveHull = new THREE.Mesh(innerGeom, innerMat);
-    this.group.add(this.innerActiveHull);
 
     // 5. 2D Floor Projection Grid
     const floorGeom = new THREE.PlaneGeometry(4.2, 4.2, 48, 48);
@@ -259,54 +235,31 @@ export class FormantSpaceManifold {
   }
 
   private createVowelTargetBadge(vd: VowelTargetDef): void {
-    const pos = new THREE.Vector3(vd.f[0], vd.f[1], vd.f[2]);
-
-    // 1. Sleek Glowing Circular Target Badge Texture (Circle with Vowel Name inside)
     const canvas = document.createElement('canvas');
-    canvas.width = 160;
-    canvas.height = 160;
+    canvas.width = canvas.height = 128;
     const ctx = canvas.getContext('2d');
-    if (ctx) {
-      // Circular glowing pill background
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
-      ctx.strokeStyle = `rgba(${((vd.color >> 16) & 255)}, ${((vd.color >> 8) & 255)}, ${(vd.color & 255)}, 0.9)`;
-      ctx.lineWidth = 6;
-      ctx.beginPath();
-      ctx.arc(80, 80, 72, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      // Inner subtle glow ring
-      ctx.strokeStyle = `rgba(${((vd.color >> 16) & 255)}, ${((vd.color >> 8) & 255)}, ${(vd.color & 255)}, 0.3)`;
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(80, 80, 60, 0, Math.PI * 2);
-      ctx.stroke();
-
-      // Main Vowel Letter Name
-      ctx.font = 'bold 54px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.fillStyle = '#ffffff';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(vd.name, 80, 68);
-
-      // Subtitle Word Hint
-      ctx.font = 'bold 22px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.fillStyle = `rgb(${((vd.color >> 16) & 255)}, ${((vd.color >> 8) & 255)}, ${(vd.color & 255)})`;
-      ctx.fillText(vd.wordHint, 80, 114);
-    }
+    if (!ctx) return;
+    ctx.fillStyle = '#0d1626';
+    ctx.strokeStyle = '#' + vd.color.toString(16).padStart(6, '0');
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(64, 64, 60, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.font = '600 48px Inter, sans-serif';
+    ctx.fillStyle = '#f3f7fd';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(vd.name, 64, 65);
 
     const texture = new THREE.CanvasTexture(canvas);
-    texture.minFilter = THREE.LinearFilter;
-    const spriteMat = new THREE.SpriteMaterial({
-      map: texture,
-      transparent: true,
-      depthTest: true,  // Must respect 3D depth to prevent overlapping!
-      depthWrite: false,
-    });
-    const sprite = new THREE.Sprite(spriteMat);
-    sprite.position.copy(pos);
-    sprite.scale.set(0.48, 0.48, 1.0);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: texture, depthTest: false, depthWrite: false,
+    }));
+    sprite.position.set(vd.f[0] + vd.offset[0], vd.f[1] + vd.offset[1], vd.f[2]);
+    sprite.scale.set(0.57, 0.57, 1);
+    sprite.renderOrder = 5;
     this.vowelDiscsGroup.add(sprite);
   }
 
@@ -392,11 +345,6 @@ export class FormantSpaceManifold {
     cloudMat.uniforms.uCentralization.value += (centralizationFactor - cloudMat.uniforms.uCentralization.value) * 0.1;
     cloudMat.uniforms.uTherapyStabilize.value = isTherapyActive ? 1.0 : 0.0;
 
-    // Morph inner active VSA hull
-    const scale = Math.max(0.35, 1.0 - centralizationFactor * 0.55);
-    this.innerActiveHull.scale.set(scale, scale, scale);
-    this.innerActiveHull.rotation.y = time * 0.12;
-
     this.floorMaterial.uniforms.uTime.value = time;
   }
 
@@ -405,8 +353,6 @@ export class FormantSpaceManifold {
     (this.pointsCloud.material as THREE.Material).dispose();
     this.outerReferenceHull.geometry.dispose();
     (this.outerReferenceHull.material as THREE.Material).dispose();
-    this.innerActiveHull.geometry.dispose();
-    (this.innerActiveHull.material as THREE.Material).dispose();
     this.floorProjectionMesh.geometry.dispose();
     this.floorMaterial.dispose();
     this.trajectoryGeom.dispose();

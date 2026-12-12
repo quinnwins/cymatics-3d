@@ -23,6 +23,7 @@ export class VoiceBiometricAnalyzer {
   private hpfFilter: BiquadFilterNode;
   private micStream: MediaStream | null = null;
   private micSourceNode: MediaStreamAudioSourceNode | null = null;
+  private micRequest = 0;
 
   // Static pre-allocated buffers
   private readonly bufferSize = 2048;
@@ -76,39 +77,46 @@ export class VoiceBiometricAnalyzer {
     this.cachedReport = this.generateSyntheticReport(this.activeProfile);
   }
 
-  public async startMicrophone(): Promise<boolean> {
+  public async startMicrophone(onEnded?: () => void): Promise<boolean> {
     this.stopMicrophone();
-
-    if (this.ctx.state === 'suspended') {
-      await this.ctx.resume();
-    }
+    const request = this.micRequest;
 
     try {
-      this.micStream = await navigator.mediaDevices.getUserMedia({
+      if (this.ctx.state === 'suspended') {
+        await this.ctx.resume();
+        if (request !== this.micRequest) return false;
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: false,
           noiseSuppression: false,
           autoGainControl: false,
         },
       });
+      if (request !== this.micRequest) {
+        stream.getTracks().forEach(track => track.stop());
+        return false;
+      }
 
-      this.micSourceNode = this.ctx.createMediaStreamSource(this.micStream);
+      this.micStream = stream;
+      for (const track of stream.getTracks()) track.onended = onEnded ?? null;
+      this.micSourceNode = this.ctx.createMediaStreamSource(stream);
       // Connect to HPF filter -> analyserNode (Isolated from speaker destination)
       this.micSourceNode.connect(this.hpfFilter);
       this.isLiveMicActive = true;
       this.ringHead = 0;
       this.ringCount = 0;
       this.lastFrameTimestamp = performance.now();
-      this.lastDspTimestamp = performance.now();
+      this.lastDspTimestamp = -Infinity;
       return true;
-    } catch (err) {
-      console.warn('Microphone permission denied or unavailable', err);
-      this.isLiveMicActive = false;
+    } catch {
+      if (request === this.micRequest) this.stopMicrophone();
       return false;
     }
   }
 
   public stopMicrophone(): void {
+    this.micRequest++;
     if (this.micStream) {
       this.micStream.getTracks().forEach((t) => t.stop());
       this.micStream = null;

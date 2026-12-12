@@ -7,8 +7,6 @@
  * - 3D Acoustic Dust & Sand Particle Swarm actively trapping onto Chladni nodal mandalas (up to 256k particles).
  * - Full reactivity to Physics & Optics controls: Wave Speed, Sound Absorption, Glow Brightness, Particle Density, and Particle Size.
  * - High-contrast dark satin carbon-steel plate substrate with vivid, razor-sharp sand mandalas.
- * - Apple OKLab perceptual color harmony matching all dynamic theme palettes.
- * - Zero-allocation 120 FPS performance in the animation loop.
  */
 
 import * as THREE from 'three';
@@ -62,11 +60,6 @@ export class CymaticsPlateMesh {
         uHighEnergies: { value: new THREE.Vector2(0, 0) },
         uPlateSize: { value: this.plateDiameter },
 
-        // Cosine Color Palette in OKLab Space
-        uPaletteA: { value: initialPalette.a.clone() },
-        uPaletteB: { value: initialPalette.b.clone() },
-        uPaletteC: { value: initialPalette.c.clone() },
-        uPaletteD: { value: initialPalette.d.clone() },
         uCoreGlow: { value: initialPalette.coreGlow.clone() },
         uAccent: { value: initialPalette.accent.clone() },
       },
@@ -116,10 +109,6 @@ export class CymaticsPlateMesh {
         uParticleScale: { value: this.particleScale },
         uPlateSize: { value: this.plateDiameter },
 
-        uPaletteA: { value: initialPalette.a.clone() },
-        uPaletteB: { value: initialPalette.b.clone() },
-        uPaletteC: { value: initialPalette.c.clone() },
-        uPaletteD: { value: initialPalette.d.clone() },
         uCoreGlow: { value: initialPalette.coreGlow.clone() },
         uAccent: { value: initialPalette.accent.clone() },
       },
@@ -136,6 +125,8 @@ export class CymaticsPlateMesh {
     const rimGeo = new THREE.BoxGeometry(this.plateDiameter + 0.12, 0.06, this.plateDiameter + 0.12);
     this.rimMaterial = new THREE.MeshStandardMaterial({
       color: 0x0e1218,
+      // The plate flexes below the rim. Its solid cap must not cut holes in the sand.
+      depthWrite: false,
       metalness: 0.92,
       roughness: 0.28,
     });
@@ -335,18 +326,10 @@ export class CymaticsPlateMesh {
 
   public setPalette(palette: PalettePreset): void {
     const u = this.plateMaterial.uniforms;
-    u.uPaletteA.value.copy(palette.a);
-    u.uPaletteB.value.copy(palette.b);
-    u.uPaletteC.value.copy(palette.c);
-    u.uPaletteD.value.copy(palette.d);
     u.uCoreGlow.value.copy(palette.coreGlow);
     u.uAccent.value.copy(palette.accent);
 
     const du = this.dustMaterial.uniforms;
-    du.uPaletteA.value.copy(palette.a);
-    du.uPaletteB.value.copy(palette.b);
-    du.uPaletteC.value.copy(palette.c);
-    du.uPaletteD.value.copy(palette.d);
     du.uCoreGlow.value.copy(palette.coreGlow);
     du.uAccent.value.copy(palette.accent);
 

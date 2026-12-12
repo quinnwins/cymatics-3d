@@ -1,83 +1,68 @@
-/**
- * AppleMusicConnector.test.ts
- * Tests for Apple Music & iTunes Catalog Connector
- */
-
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { AppleMusicConnector } from './AppleMusicConnector';
 
-describe('AppleMusicConnector', () => {
-  let connector: AppleMusicConnector;
+const song = {
+  trackId: 1674217008,
+  trackName: 'Midnight City',
+  artistName: 'M83',
+  collectionName: 'Hurry Up, We’re Dreaming',
+  artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/100x100bb.jpg',
+  trackTimeMillis: 243280,
+  trackViewUrl: 'https://music.apple.com/us/album/midnight-city/1674216738?i=1674217008',
+  previewUrl: 'https://audio-ssl.itunes.apple.com/preview.m4a',
+};
 
-  beforeEach(() => {
-    connector = new AppleMusicConnector();
+describe('Apple Music catalog', () => {
+  const connector = new AppleMusicConnector();
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('returns matching track details and preview for an encoded search', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ results: [song] })));
+    const [track] = await connector.searchTracks('M83 & Friends', 10);
+    const request = new URL(vi.mocked(fetch).mock.calls[0][0] as string);
+    expect(request.searchParams.get('term')).toBe('M83 & Friends');
+    expect(request.searchParams.get('limit')).toBe('10');
+    expect(track).toMatchObject({
+      id: 'apple-1674217008', source: 'apple-music', title: song.trackName,
+      artist: song.artistName, artworkUrl: song.artworkUrl100, previewUrl: song.previewUrl,
+    });
+    expect(new URL(track.storeUrl).searchParams.get('i')).toBe(track.appleMusicId);
   });
 
-  afterEach(() => {
-    connector.dispose();
-    vi.restoreAllMocks();
+  it('loads the current preview for a quick pick by Apple ID', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ results: [song] })));
+    const [track] = await connector.searchTracks('');
+    const url = new URL(vi.mocked(fetch).mock.calls[0][0] as string);
+    expect(url.searchParams.get('id')?.split(',')).toContain(track.appleMusicId);
+    expect(track.previewUrl).toBe(song.previewUrl);
   });
 
-  it('should initialize with serviceName apple-music', () => {
-    expect(connector.serviceName).toBe('apple-music');
+  it('distinguishes a failed catalog request from a search with no results', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(Response.json({ results: [] })));
+    await expect(connector.searchTracks('M83')).rejects.toThrow('offline');
+    expect(await connector.searchTracks('No match')).toEqual([]);
   });
 
-  it('should return curated categories and tracks when search query is empty', async () => {
-    const categories = connector.getCuratedCategories();
-    expect(categories.length).toBeGreaterThan(0);
-    expect(categories[0].tracks.length).toBeGreaterThan(0);
-
-    const emptyResults = await connector.searchTracks('');
-    expect(emptyResults.length).toBeGreaterThan(0);
-    expect(emptyResults[0].source).toBe('apple-music');
-    expect(emptyResults[0].artworkUrl).toContain('600x600');
-  });
-
-  it('should query Apple Music search API and format track results correctly', async () => {
-    const mockApiResponse = {
-      resultCount: 2,
-      results: [
-        {
-          trackId: 1440857781,
-          trackName: 'Starboy',
-          artistName: 'The Weeknd',
-          collectionName: 'Starboy',
-          artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/bf/1a/0a/bf1a0a5d/100x100bb.jpg',
-          trackTimeMillis: 230453,
-          previewUrl: 'https://audio-ssl.itunes.apple.com/itunes-assets/preview.m4a',
-          primaryGenreName: 'Pop',
-        },
-      ],
+  it('requests private library access only on demand and never saves a token', async () => {
+    const music = {
+      authorize: vi.fn().mockResolvedValue('example'),
+      api: { music: vi.fn().mockResolvedValue({
+        data: { data: [{ attributes: { playParams: { catalogId: String(song.trackId) } } }] },
+      }) },
     };
-
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: () => Promise.resolve(mockApiResponse),
-    } as unknown as Response);
-
-    const results = await connector.searchTracks('Starboy', 10);
-    expect(global.fetch).toHaveBeenCalledTimes(1);
-    expect(results.length).toBe(1);
-    expect(results[0].id).toBe('apple-1440857781');
-    expect(results[0].title).toBe('Starboy');
-    expect(results[0].artist).toBe('The Weeknd');
-    expect(results[0].artworkUrl).toContain('600x600bb.jpg');
-    expect(results[0].previewUrl).toBe('https://audio-ssl.itunes.apple.com/itunes-assets/preview.m4a');
-    expect(results[0].hasDirectAudio).toBe(true);
-  });
-
-  it('should gracefully fall back to local curated tracks on network error', async () => {
-    global.fetch = vi.fn().mockRejectedValue(new Error('Network Offline'));
-
-    const results = await connector.searchTracks('Interstellar');
-    expect(results.length).toBeGreaterThan(0);
-    expect(results[0].title.toLowerCase()).toContain('interstellar');
-  });
-
-  it('should manage Apple Developer Token in localStorage safely', () => {
-    expect(connector.getStoredDeveloperToken()).toBeNull();
-    connector.setStoredDeveloperToken('mock-developer-jwt-token');
-    expect(connector.getStoredDeveloperToken()).toBe('mock-developer-jwt-token');
-    expect(connector.isAuthorized()).toBe(false);
+    vi.stubGlobal('MusicKit', { getInstance: () => music });
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(Response.json({ results: [song] }))));
+    const storage = vi.spyOn(Storage.prototype, 'setItem');
+    try {
+      await connector.searchTracks('');
+      expect(music.authorize).not.toHaveBeenCalled();
+      const [track] = await connector.librarySongs(new AbortController().signal);
+      expect(music.authorize).toHaveBeenCalledOnce();
+      expect(track.appleMusicId).toBe(String(song.trackId));
+      expect(storage).not.toHaveBeenCalled();
+    } finally {
+      storage.mockRestore();
+    }
   });
 });

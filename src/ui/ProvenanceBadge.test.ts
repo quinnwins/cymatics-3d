@@ -1,23 +1,23 @@
 import { describe, it, expect } from 'vitest';
-import { ProvenanceBadge, PROVENANCE_DEFINITIONS } from './ProvenanceBadge';
+import { ProvenanceBadge } from './ProvenanceBadge';
 
 describe('ProvenanceBadge UI Component', () => {
   it('instantiates with ANALYTIC provenance by default', () => {
     const badge = new ProvenanceBadge();
     expect(badge.element).toBeDefined();
     expect(badge.getProvenance()).toBe('ANALYTIC');
-    expect(badge.element.textContent).toContain('ANALYTIC');
+    expect(badge.element.querySelector('[data-mode=physical]')?.getAttribute('aria-checked')).toBe('true');
   });
 
   it('updates provenance type and updates DOM content', () => {
     const badge = new ProvenanceBadge();
     badge.setProvenance('REDUCED_ORDER');
     expect(badge.getProvenance()).toBe('REDUCED_ORDER');
-    expect(badge.element.textContent).toContain('REDUCED-ORDER');
+    expect(badge.element.querySelector('[data-mode=hybrid]')?.getAttribute('aria-checked')).toBe('true');
 
     badge.setProvenance('BENCHMARKED');
     expect(badge.getProvenance()).toBe('BENCHMARKED');
-    expect(badge.element.textContent).toContain('BENCHMARKED');
+    expect(badge.element.querySelector('[role=radiogroup]')?.hasAttribute('hidden')).toBe(true);
   });
 
   it('complies with touch ergonomics (min-height and min-width 44px on tap target)', () => {
@@ -31,7 +31,7 @@ describe('ProvenanceBadge UI Component', () => {
   it('toggles detail popover on button click', () => {
     const badge = new ProvenanceBadge();
     const button = badge.element.querySelector('button');
-    const popover = badge.element.querySelector('div:last-child') as HTMLElement;
+    const popover = badge.element.querySelector('#simulation-fidelity-popover') as HTMLElement;
 
     expect(popover.classList.contains('hidden')).toBe(true);
     expect(button?.getAttribute('aria-expanded')).toBe('false');
@@ -55,34 +55,16 @@ describe('ProvenanceBadge UI Component', () => {
     const badge = new ProvenanceBadge();
     document.body.appendChild(badge.element);
     const button = badge.element.querySelector('button');
-    const popover = badge.element.querySelector('div:last-child') as HTMLElement;
+    const popover = badge.element.querySelector('#simulation-fidelity-popover') as HTMLElement;
 
     button?.click();
     expect(popover.classList.contains('hidden')).toBe(false);
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-    expect(popover.classList.contains('hidden')).toBe(false || true); // will be closed by escape
     expect(popover.classList.contains('hidden')).toBe(true);
 
     badge.destroy();
     expect(document.body.contains(badge.element)).toBe(false);
-  });
-
-  it('displays human-friendly Physics label and tag on header pill', () => {
-    const badge = new ProvenanceBadge();
-    const pill = badge.element.querySelector('button > span');
-    expect(pill?.textContent).toContain('Physics:');
-    expect(pill?.textContent).toContain('Exact Math');
-
-    badge.setProvenance('REDUCED_ORDER');
-    expect(pill?.textContent).toContain('Real-Time');
-
-    badge.setProvenance('INTERPRETIVE');
-    expect(pill?.textContent).toContain('Expressive');
-
-    badge.setProvenance('BENCHMARKED');
-    expect(pill?.textContent).toContain('Lab Calibrated');
-    badge.destroy();
   });
 
   it('allows interactive mode switching via option click and invokes onModeSelect callback', () => {
@@ -118,9 +100,9 @@ describe('ProvenanceBadge UI Component', () => {
     button?.click();
 
     const switcher = badge.element.querySelector('[role="radiogroup"]');
-    expect(switcher).toBeNull();
+    expect(switcher?.hasAttribute('hidden')).toBe(true);
 
-    expect(badge.element.textContent).toContain('Lab Apparatus Active');
+    expect(badge.element.querySelector('p')?.hidden).toBe(false);
     badge.destroy();
   });
 

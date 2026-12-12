@@ -517,7 +517,9 @@ export class BioAcousticControls {
       this.visualizer.bioAcousticResonator.triggerHistotripsyLysis();
       this.audioEngine.startFrequencyTone(55.0);
       setTimeout(() => {
-        this.audioEngine.startFrequencyTone(this.currentFrequency);
+        if (this.container.isConnected && this.audioEngine.synthesizer?.getIsPlaying()) {
+          this.audioEngine.startFrequencyTone(this.currentFrequency);
+        }
       }, 800);
     });
 

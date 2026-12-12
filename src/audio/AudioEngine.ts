@@ -10,18 +10,10 @@ import { DemoAudioGenerator } from './DemoAudioGenerator';
 import { VoiceBiometricAnalyzer } from './VoiceBiometricAnalyzer';
 import { SoundMedicineSynthesizer } from './SoundMedicineSynthesizer';
 import { VocalBiomarkerReport } from '../math/VoiceBiometricsPhysics';
-import { AppleMusicConnector } from './connectors/AppleMusicConnector';
-import { SpotifyConnector } from './connectors/SpotifyConnector';
-import { StreamingTrack } from './connectors/types';
+import type { StreamingTrack } from './connectors/types';
 
-export type AudioInputMode =
-  | 'frequency-lab'
-  | 'demo-track'
-  | 'file-upload'
-  | 'microphone'
-  | 'sound-medicine'
-  | 'apple-music'
-  | 'spotify';
+export type AudioInputMode = 'frequency-lab' | 'demo-track' | 'file-upload' | 'microphone' | 'sound-medicine' | StreamingTrack['source'];
+type PreviewResolver = (track: StreamingTrack) => Promise<string | undefined>;
 
 export class AudioEngine {
   private ctx: AudioContext | null = null;
@@ -33,14 +25,13 @@ export class AudioEngine {
   public demoGenerator: DemoAudioGenerator | null = null;
   public voiceBiometrics: VoiceBiometricAnalyzer | null = null;
   public soundMedicine: SoundMedicineSynthesizer | null = null;
-  public appleMusicConnector: AppleMusicConnector = new AppleMusicConnector();
-  public spotifyConnector: SpotifyConnector = new SpotifyConnector();
+  private selectedDemoId = 'cosmic-odyssey';
+  private playbackError: string | null = null;
 
-  // Streaming track metadata
+  // Provider clips never connect to the Web Audio graph, even after a local file.
+  private readonly previewElement = new Audio();
   private activeStreamingTrack: StreamingTrack | null = null;
-
-  // File audio element
-  private audioElement: HTMLAudioElement;
+  private readonly fileElement = new Audio();
   private audioSourceNode: MediaElementAudioSourceNode | null = null;
 
   // Microphone stream
@@ -55,33 +46,18 @@ export class AudioEngine {
   private activeBlobUrl: string | null = null;
   private loadedFileName: string | null = null;
   private listeners: Set<() => void> = new Set();
-  private initPromise: Promise<void> | null = null;
+  private sourceRevision = 0;
 
   constructor() {
-    if (typeof Audio !== 'undefined') {
-      this.audioElement = new Audio();
-      this.audioElement.loop = true;
-      this.audioElement.playbackRate = this.playbackSpeed;
-      this.audioElement.defaultPlaybackRate = this.playbackSpeed;
-      (this.audioElement as any).preservesPitch = true;
-
-      // Reactively notify listeners on playback timeline and state changes
-      this.audioElement.addEventListener('timeupdate', () => this.notifyChange());
-      this.audioElement.addEventListener('durationchange', () => this.notifyChange());
-      this.audioElement.addEventListener('loadedmetadata', () => this.notifyChange());
-      this.audioElement.addEventListener('ended', () => this.notifyChange());
-      this.audioElement.addEventListener('play', () => this.notifyChange());
-      this.audioElement.addEventListener('pause', () => this.notifyChange());
-    } else {
-      this.audioElement = {
-        currentTime: 0,
-        duration: 0,
-        paused: true,
-        play: () => Promise.resolve(),
-        pause: () => {},
-        addEventListener: () => {},
-        removeEventListener: () => {},
-      } as unknown as HTMLAudioElement;
+    this.fileElement.loop = true;
+    this.fileElement.preservesPitch = true;
+    this.previewElement.volume = this.masterVolume;
+    for (const media of [this.fileElement, this.previewElement]) {
+      for (const event of ['timeupdate', 'durationchange', 'loadedmetadata', 'ended', 'playing', 'pause']) {
+        media.addEventListener(event, () => {
+          if (this.getAudioElement() === media) this.notifyChange();
+        });
+      }
     }
   }
 
@@ -102,7 +78,7 @@ export class AudioEngine {
 
   public ensureInitializedSync(): void {
     if (this.isInitialized && this.ctx && this.ctx.state !== 'closed') {
-      if (this.ctx.state === 'suspended') {
+      if (this.ctx.state === 'suspended' && !this.demoGenerator?.getIsPaused()) {
         this.ctx.resume().catch(e => console.warn('AudioContext resume deferred', e));
       }
       return;
@@ -123,7 +99,7 @@ export class AudioEngine {
         this.analyserNode.smoothingTimeConstant = 0.2;
 
         this.masterGain = this.ctx.createGain();
-        this.masterGain.gain.setValueAtTime(this.masterVolume, this.ctx.currentTime);
+        this.masterGain.gain.setValueAtTime(this.isMuted ? 0 : this.masterVolume, this.ctx.currentTime);
 
         this.masterGain.connect(this.ctx.destination);
         this.masterGain.connect(this.analyserNode);
@@ -144,28 +120,28 @@ export class AudioEngine {
 
   public async initialize(): Promise<void> {
     this.ensureInitializedSync();
-    return Promise.resolve();
   }
 
   public setMode(mode: AudioInputMode): void {
     if (this.currentMode === mode) return;
+    this.stopSources();
+    this.currentMode = mode;
+    this.notifyChange();
+  }
 
-    // Stop previous sources
+  private stopSources(): void {
+    this.sourceRevision++;
     this.synthesizer?.stop();
     this.demoGenerator?.stop();
     this.soundMedicine?.stop();
-    this.audioElement.pause();
+    this.releaseMedia();
     this.stopMicrophoneInternal();
     this.voiceBiometrics?.stopMicrophone();
+    this.playbackError = null;
+  }
 
-    // Clear external synthetic analysis override when leaving streaming mode
-    if (mode !== 'spotify' && mode !== 'apple-music') {
-      this.activeStreamingTrack = null;
-      this.analyzer?.setExternalBands(null);
-    }
-
-    this.currentMode = mode;
-    this.notifyChange();
+  public getPlaybackError(): string | null {
+    return this.playbackError;
   }
 
   public getMode(): AudioInputMode {
@@ -176,39 +152,27 @@ export class AudioEngine {
     return this.currentMode === 'file-upload' ? this.loadedFileName : null;
   }
 
-  public getActiveStreamingTrack(): StreamingTrack | null {
-    return (this.currentMode === 'apple-music' || this.currentMode === 'spotify') ? this.activeStreamingTrack : null;
-  }
-
-  public getStreamingTrackTitle(): string | null {
-    return this.getActiveStreamingTrack()?.title || null;
-  }
-
-  public getStreamingTrackArtist(): string | null {
-    return this.getActiveStreamingTrack()?.artist || null;
-  }
-
-  public getStreamingTrackArtwork(): string | null {
-    return this.getActiveStreamingTrack()?.artworkUrl || null;
-  }
-
   public isMicrophoneActive(): boolean {
-    return this.currentMode === 'microphone' && this.micStream !== null;
+    return this.currentMode === 'microphone' && (this.micStream !== null || !!this.voiceBiometrics?.getIsLiveMic());
   }
 
   public getActiveTrackId(): string {
-    return this.demoGenerator?.getActiveTrackId() || 'cosmic-odyssey';
+    return this.selectedDemoId;
   }
 
-  // --- Demo Track Playback ---
-  public playDemoTrack(trackId?: string): void {
+  public selectDemoTrack(trackId = 'cosmic-odyssey'): void {
+    this.stopSources();
+    this.currentMode = 'demo-track';
+    this.selectedDemoId = trackId;
+    this.notifyChange();
+  }
+
+  public playDemoTrack(trackId = this.selectedDemoId): void {
     this.ensureInitializedSync();
-    if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(e => console.warn('AudioContext resume deferred', e));
-    }
     this.setMode('demo-track');
-    this.loadedFileName = null;
+    this.playbackError = null;
     this.demoGenerator?.play(trackId);
+    this.selectedDemoId = this.demoGenerator?.getActiveTrackId() ?? trackId;
     this.notifyChange();
   }
 
@@ -217,35 +181,16 @@ export class AudioEngine {
     this.notifyChange();
   }
 
-  /**
-   * Universal silence command: synchronously terminates all procedural demo synthesis,
-   * frequency oscillators, binaural beats, sound medicine entrainment, HTML5 audio playback,
-   * active streaming preview CDN streams, and microphone inputs across the entire application.
-   */
   public stopAll(): void {
-    this.demoGenerator?.stop();
-    this.synthesizer?.stop();
-    this.soundMedicine?.stop();
-    if (this.audioElement) {
-      this.audioElement.pause();
-    }
-    this.stopMicrophoneInternal();
-    this.voiceBiometrics?.stopMicrophone();
-    this.activeStreamingTrack = null;
-    this.analyzer?.setExternalBands(null);
-    this.notifyChange();
+    this.selectDemoTrack(this.selectedDemoId);
   }
 
   // --- Frequency Synthesizer Control ---
   public startFrequencyTone(freqHz: number): void {
     this.ensureInitializedSync();
-    if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(e => console.warn('AudioContext resume deferred', e));
-    }
     this.setMode('frequency-lab');
-    this.loadedFileName = null;
     this.synthesizer?.setFrequency(freqHz);
-    this.synthesizer?.start(this.masterVolume);
+    this.synthesizer?.start();
     this.notifyChange();
   }
 
@@ -261,9 +206,6 @@ export class AudioEngine {
     isHeterodyne: boolean
   ): void {
     this.ensureInitializedSync();
-    if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(e => console.warn('AudioContext resume deferred', e));
-    }
     if (this.currentMode !== 'frequency-lab') {
       this.setMode('frequency-lab');
     }
@@ -284,10 +226,9 @@ export class AudioEngine {
   public async playPersonalizedSoundMedicine(
     prescription: VocalBiomarkerReport['soundMedicinePrescription']
   ): Promise<void> {
-    await this.initialize();
+    this.ensureInitializedSync();
     this.setMode('sound-medicine');
-    this.loadedFileName = null;
-    this.soundMedicine?.playPrescription(prescription, this.masterVolume);
+    this.soundMedicine?.playPrescription(prescription);
     this.notifyChange();
   }
 
@@ -300,176 +241,112 @@ export class AudioEngine {
     return this.soundMedicine?.getIsPlaying() ?? false;
   }
 
-  // --- Custom Audio File Upload ---
+  // --- File and preview transport ---
+  public getActiveStreamingTrack(): StreamingTrack | null {
+    return this.activeStreamingTrack;
+  }
+
+  public getStreamingTrackTitle(): string | null {
+    return this.activeStreamingTrack?.title ?? null;
+  }
+
+  public getStreamingTrackArtist(): string | null {
+    return this.activeStreamingTrack?.artist ?? null;
+  }
+
+  public getStreamingTrackArtwork(): string | null {
+    return this.activeStreamingTrack?.artworkUrl ?? null;
+  }
+
+  private releaseMedia(): void {
+    if (!this.activeBlobUrl && !this.activeStreamingTrack) return;
+    const media = this.getAudioElement();
+    media.pause();
+    media.removeAttribute('src');
+    media.load();
+    if (this.activeBlobUrl) URL.revokeObjectURL(this.activeBlobUrl);
+    this.activeBlobUrl = null;
+    this.loadedFileName = null;
+    this.activeStreamingTrack = null;
+  }
+
   public async loadAudioFile(file: File): Promise<string> {
-    await this.initialize();
-    if (this.ctx && this.ctx.state === 'suspended') {
-      try {
-        await this.ctx.resume();
-      } catch (e) {
-        console.warn('AudioContext resume deferred', e);
-      }
-    }
-    this.setMode('file-upload');
-
-    if (this.activeBlobUrl) {
-      URL.revokeObjectURL(this.activeBlobUrl);
-    }
-
+    this.ensureInitializedSync();
+    this.stopSources();
+    this.currentMode = 'file-upload';
     this.activeBlobUrl = URL.createObjectURL(file);
     this.loadedFileName = file.name;
+    this.fileElement.src = this.activeBlobUrl;
+    this.fileElement.playbackRate = this.playbackSpeed;
 
-    // Ensure no crossOrigin attribute taints local blob playback
-    if (typeof this.audioElement.removeAttribute === 'function') {
-      this.audioElement.removeAttribute('crossOrigin');
-    }
-    (this.audioElement as any).crossOrigin = null;
-    this.audioElement.src = this.activeBlobUrl;
-    this.audioElement.playbackRate = this.playbackSpeed;
-    this.audioElement.defaultPlaybackRate = this.playbackSpeed;
-    (this.audioElement as any).preservesPitch = true;
-
-    if (this.ctx && !this.audioSourceNode) {
-      try {
-        this.audioSourceNode = this.ctx.createMediaElementSource(this.audioElement);
-        if (this.masterGain) {
-          this.audioSourceNode.connect(this.masterGain);
-        }
-      } catch (e) {
-        console.warn('MediaElementSource already created or pending', e);
-      }
+    if (this.ctx && this.masterGain && !this.audioSourceNode) {
+      this.audioSourceNode = this.ctx.createMediaElementSource(this.fileElement);
+      this.audioSourceNode.connect(this.masterGain);
     }
 
-    try {
-      await this.audioElement.play();
-    } catch (e) {
-      console.warn('Playback waiting on user gesture', e);
-    }
-    this.notifyChange();
+    await this.playMedia();
     return file.name;
   }
 
-  // --- External Streaming Track (Apple Music & Spotify) ---
-  public async loadStreamTrack(track: StreamingTrack): Promise<void> {
-    this.ensureInitializedSync();
-    if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(e => console.warn('AudioContext resume deferred', e));
-    }
-
-    this.setMode(track.source);
+  public async loadStreamTrack(track: StreamingTrack, resolvePreview?: PreviewResolver): Promise<void> {
+    this.stopSources();
+    this.currentMode = track.source;
     this.activeStreamingTrack = track;
-    this.loadedFileName = null;
+    if (track.previewUrl) this.previewElement.src = track.previewUrl;
+    this.notifyChange();
+    await this.playMedia(resolvePreview);
+  }
 
-    if (this.activeBlobUrl) {
-      URL.revokeObjectURL(this.activeBlobUrl);
-      this.activeBlobUrl = null;
-    }
-
-    // Set crossOrigin BEFORE setting src to guarantee no CORS tainting on Web Audio AnalyserNode
-    if (typeof this.audioElement.setAttribute === 'function') {
-      this.audioElement.setAttribute('crossOrigin', 'anonymous');
-    }
-    (this.audioElement as any).crossOrigin = 'anonymous';
-
-    // Hook Web Audio MediaElementSourceNode if not already connected
-    if (this.ctx && !this.audioSourceNode) {
-      try {
-        this.audioSourceNode = this.ctx.createMediaElementSource(this.audioElement);
-        if (this.masterGain) {
-          this.audioSourceNode.connect(this.masterGain);
+  private async playMedia(resolvePreview?: PreviewResolver): Promise<void> {
+    const media = this.getAudioElement();
+    const track = this.activeStreamingTrack;
+    const request = this.sourceRevision;
+    this.playbackError = null;
+    try {
+      // Renew a missing or expired preview once, only while it is still selected.
+      if (media.src) {
+        try {
+          await media.play();
+          this.notifyChange();
+          return;
+        } catch (err) {
+          if (!resolvePreview || (err instanceof DOMException && ['AbortError', 'NotAllowedError'].includes(err.name))) throw err;
         }
-      } catch (e) {
-        console.warn('MediaElementSource already created or pending', e);
+      }
+      if (!track || !resolvePreview || request !== this.sourceRevision) throw new Error('Preview unavailable');
+      const url = await resolvePreview(track);
+      if (request !== this.sourceRevision) return;
+      if (!url || url === media.src) throw new Error('Preview unavailable');
+      media.src = url;
+      await media.play();
+    } catch (err) {
+      if (request !== this.sourceRevision || (err instanceof DOMException && err.name === 'AbortError')) return;
+      if (err instanceof DOMException && err.name === 'NotAllowedError') {
+        this.playbackError = 'Press play to start listening.';
+      } else {
+        this.releaseMedia();
+        this.currentMode = 'demo-track';
+        this.playbackError = track
+          ? 'Preview unavailable. Try another track.'
+          : 'This file couldn’t play. Try another audio file.';
       }
     }
-
-    // If Spotify track, fetch structural audio analysis for real-time chroma synthesis
-    if (track.source === 'spotify') {
-      this.spotifyConnector.fetchAudioAnalysis(track.id).catch(() => {});
-    } else {
-      this.analyzer?.setExternalBands(null);
-    }
-
-    let urlToPlay = track.previewUrl;
-    if (!urlToPlay) {
-      if (track.source === 'apple-music') {
-        urlToPlay = await this.appleMusicConnector.resolveFreshPreviewUrl(track);
-      } else if (track.source === 'spotify') {
-        urlToPlay = await this.spotifyConnector.resolveFreshPreviewUrl(track);
-      }
-      if (urlToPlay) {
-        track.previewUrl = urlToPlay;
-      }
-    }
-
-    if (urlToPlay) {
-      this.audioElement.src = urlToPlay;
-      this.audioElement.playbackRate = this.playbackSpeed;
-      this.audioElement.defaultPlaybackRate = this.playbackSpeed;
-      (this.audioElement as any).preservesPitch = true;
-      if (typeof this.audioElement.load === 'function') {
-        this.audioElement.load();
-      }
-
-      // Auto-recovery error listener for rotated CDN tokens
-      this.audioElement.onerror = async () => {
-        if (!(track as any)._hasRetried) {
-          (track as any)._hasRetried = true;
-          let freshUrl: string | undefined;
-          if (track.source === 'apple-music') {
-            freshUrl = await this.appleMusicConnector.resolveFreshPreviewUrl(track);
-          } else if (track.source === 'spotify') {
-            freshUrl = await this.spotifyConnector.resolveFreshPreviewUrl(track);
-          }
-          if (freshUrl && freshUrl !== urlToPlay) {
-            track.previewUrl = freshUrl;
-            this.audioElement.src = freshUrl;
-            if (typeof this.audioElement.load === 'function') {
-              this.audioElement.load();
-            }
-            this.audioElement.play().catch(e => console.warn('Retry playback waiting for gesture', e));
-          }
-        }
-      };
-
-      try {
-        await this.audioElement.play();
-      } catch (e) {
-        console.warn('Playback waiting on user gesture', e);
-      }
-    }
-
-    this.setMasterVolume(this.masterVolume);
     this.notifyChange();
   }
 
   public getCurrentTime(): number {
-    if (this.currentMode === 'file-upload' || this.currentMode === 'apple-music' || this.currentMode === 'spotify') {
-      return this.audioElement.currentTime || 0;
-    }
-    return 0;
+    return this.loadedFileName || this.activeStreamingTrack ? this.getAudioElement().currentTime || 0 : 0;
   }
 
   public getDuration(): number {
-    if (this.currentMode === 'file-upload' || this.currentMode === 'apple-music' || this.currentMode === 'spotify') {
-      const d = this.audioElement.duration;
-      return (isNaN(d) || !isFinite(d))
-        ? (this.activeStreamingTrack?.durationMs ? this.activeStreamingTrack.durationMs / 1000 : 0)
-        : d;
-    }
-    return 0;
+    const duration = this.getAudioElement().duration;
+    return (this.loadedFileName || this.activeStreamingTrack) && Number.isFinite(duration) ? duration : 0;
   }
 
   public seek(seconds: number): void {
-    if (this.currentMode === 'file-upload' || this.currentMode === 'apple-music' || this.currentMode === 'spotify') {
-      if (this.ctx && this.ctx.state === 'suspended') {
-        this.ctx.resume().catch(() => {});
-      }
-      const dur = this.getDuration();
-      const targetTime = Math.max(0, dur > 0 ? Math.min(dur, seconds) : Math.max(0, seconds));
-      this.audioElement.currentTime = targetTime;
-      this.notifyChange();
-    }
+    if (!this.isSeekable()) return;
+    this.getAudioElement().currentTime = Math.max(0, Math.min(this.getDuration(), seconds));
+    this.notifyChange();
   }
 
   public getProgress(): number {
@@ -478,40 +355,44 @@ export class AudioEngine {
   }
 
   public isSeekable(): boolean {
-    return (
-      (this.currentMode === 'file-upload' || this.currentMode === 'apple-music' || this.currentMode === 'spotify') &&
-      this.getDuration() > 0
-    );
+    return this.getDuration() > 0;
   }
 
   public togglePlayPause(): boolean {
     this.ensureInitializedSync();
-    if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(e => console.warn('AudioContext resume deferred', e));
-    }
 
     if (this.currentMode === 'demo-track') {
       if (this.demoGenerator?.getIsPlaying()) {
-        this.demoGenerator.stop();
-        this.notifyChange();
-        return false;
+        this.demoGenerator.pause();
+      } else if (this.demoGenerator?.getIsPaused()) {
+        this.demoGenerator.resume();
       } else {
-        this.demoGenerator?.play();
-        this.notifyChange();
-        return true;
+        this.playDemoTrack();
+        return this.getIsPlaying();
       }
+      this.notifyChange();
+      return this.getIsPlaying();
     }
 
-    if (this.currentMode === 'file-upload' || this.currentMode === 'apple-music' || this.currentMode === 'spotify') {
-      if (this.audioElement.paused) {
-        this.audioElement.play().catch(e => console.warn('Play interrupted', e));
-        this.notifyChange();
-        return true;
-      } else {
-        this.audioElement.pause();
-        this.notifyChange();
+    if (this.currentMode === 'file-upload' || this.activeStreamingTrack) {
+      const media = this.getAudioElement();
+      this.sourceRevision++;
+      if (!media.src) {
+        this.stopAll();
         return false;
       }
+      if (media.paused) {
+        void this.playMedia();
+      } else {
+        media.pause();
+      }
+      this.notifyChange();
+      return this.getIsPlaying();
+    }
+
+    if (this.currentMode === 'microphone') {
+      this.stopAll();
+      return false;
     }
 
     if (this.currentMode === 'frequency-lab') {
@@ -520,7 +401,7 @@ export class AudioEngine {
         this.notifyChange();
         return false;
       } else {
-        this.synthesizer?.start(this.masterVolume);
+        this.synthesizer?.start();
         this.notifyChange();
         return true;
       }
@@ -532,7 +413,7 @@ export class AudioEngine {
         this.notifyChange();
         return false;
       } else if (this.soundMedicine?.getActivePrescription()) {
-        this.soundMedicine.playPrescription(this.soundMedicine.getActivePrescription()!, this.masterVolume);
+        this.soundMedicine.playPrescription(this.soundMedicine.getActivePrescription()!);
         this.notifyChange();
         return true;
       }
@@ -541,73 +422,90 @@ export class AudioEngine {
     return false;
   }
 
-  // --- Live Microphone Input ---
+  // --- Live microphone input ---
+  private prepareMicrophone(): number {
+    this.ensureInitializedSync();
+    this.stopSources();
+    this.currentMode = 'microphone';
+    this.notifyChange();
+    return this.sourceRevision;
+  }
+
+  private microphoneEnded(request: number): void {
+    if (request !== this.sourceRevision) return;
+    this.stopSources();
+    this.currentMode = 'demo-track';
+    this.playbackError = 'Microphone disconnected. Check your input and try again.';
+    this.notifyChange();
+  }
+
   public async startMicrophone(): Promise<boolean> {
-    await this.initialize();
-    if (!this.ctx || !this.analyserNode) return false;
-
-    // Cleanly stop any existing mic stream / node before acquiring new stream
-    this.stopMicrophoneInternal();
-
+    const request = this.prepareMicrophone();
+    if (!this.ctx || !this.analyserNode) {
+      this.microphoneEnded(request);
+      return false;
+    }
     try {
-      this.setMode('microphone');
-      this.loadedFileName = null;
-      this.micStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-        },
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       });
+      // The browser's permission prompt can outlive the user's selection.
+      if (request !== this.sourceRevision) {
+        stream.getTracks().forEach(track => track.stop());
+        return false;
+      }
 
-      this.micSourceNode = this.ctx.createMediaStreamSource(this.micStream);
-      // NOTE: Connect mic exclusively to analyserNode to prevent feedback howl
+      this.micStream = stream;
+      for (const track of stream.getTracks()) track.onended = () => this.microphoneEnded(request);
+      this.micSourceNode = this.ctx.createMediaStreamSource(stream);
       this.micSourceNode.connect(this.analyserNode);
-
       this.notifyChange();
       return true;
     } catch (err) {
-      console.warn('Microphone permission denied or unavailable', err);
+      if (request === this.sourceRevision) {
+        this.stopSources();
+        this.currentMode = 'demo-track';
+        this.playbackError = err instanceof DOMException && err.name === 'NotAllowedError'
+          ? 'Allow microphone access in your browser to listen.'
+          : 'No microphone available. Check your input and try again.';
+        this.notifyChange();
+      }
       return false;
     }
   }
 
   public stopMicrophone(): void {
-    this.stopMicrophoneInternal();
-    this.notifyChange();
+    if (this.currentMode === 'microphone') this.stopAll();
   }
 
   private stopMicrophoneInternal(): void {
-    if (this.micSourceNode) {
-      this.micSourceNode.disconnect();
-      this.micSourceNode = null;
-    }
-    if (this.micStream) {
-      this.micStream.getTracks().forEach((t) => t.stop());
-      this.micStream = null;
-    }
+    this.micSourceNode?.disconnect();
+    this.micSourceNode = null;
+    this.micStream?.getTracks().forEach(track => track.stop());
+    this.micStream = null;
   }
 
-  // --- Voice Biometrics Live Analysis ---
   public async startVoiceBiometrics(): Promise<boolean> {
-    await this.initialize();
-    if (!this.voiceBiometrics) return false;
-
-    this.setMode('microphone');
-    this.loadedFileName = null;
-    const ok = await this.voiceBiometrics.startMicrophone();
+    const request = this.prepareMicrophone();
+    const ok = await this.voiceBiometrics?.startMicrophone(() => this.microphoneEnded(request)) ?? false;
+    if (request !== this.sourceRevision) return false;
+    if (!ok) {
+      this.currentMode = 'demo-track';
+      this.playbackError = 'Check your microphone and browser permissions.';
+    }
     this.notifyChange();
     return ok;
   }
 
   public stopVoiceBiometrics(): void {
-    this.voiceBiometrics?.stopMicrophone();
-    this.notifyChange();
+    this.stopMicrophone();
   }
 
   // --- Global Audio Properties ---
   public setMasterVolume(vol: number): void {
     this.masterVolume = Math.max(0, Math.min(1, vol));
+    this.previewElement.volume = this.masterVolume;
+    this.previewElement.muted = this.isMuted;
     if (this.masterGain && this.ctx) {
       const now = this.ctx.currentTime;
       const target = this.isMuted ? 0 : this.masterVolume;
@@ -640,10 +538,10 @@ export class AudioEngine {
     if (this.playbackSpeed === clamped) return;
     this.playbackSpeed = clamped;
 
-    if (this.audioElement) {
-      this.audioElement.playbackRate = this.playbackSpeed;
-      this.audioElement.defaultPlaybackRate = this.playbackSpeed;
-      (this.audioElement as any).preservesPitch = true;
+    if (this.fileElement) {
+      this.fileElement.playbackRate = this.playbackSpeed;
+      this.fileElement.defaultPlaybackRate = this.playbackSpeed;
+      this.fileElement.preservesPitch = true;
     }
 
     if (this.demoGenerator) {
@@ -661,8 +559,9 @@ export class AudioEngine {
     if (this.currentMode === 'demo-track') {
       return this.demoGenerator?.getIsPlaying() ?? false;
     }
-    if (this.currentMode === 'file-upload' || this.currentMode === 'apple-music' || this.currentMode === 'spotify') {
-      return !this.audioElement.paused;
+    if (this.currentMode === 'file-upload' || this.activeStreamingTrack) {
+      const media = this.getAudioElement();
+      return !media.paused && media.readyState >= 2 && !media.error;
     }
     if (this.currentMode === 'frequency-lab') {
       return this.synthesizer?.getIsPlaying() ?? false;
@@ -671,7 +570,7 @@ export class AudioEngine {
       return this.soundMedicine?.getIsPlaying() ?? false;
     }
     if (this.currentMode === 'microphone') {
-      return this.micStream !== null;
+      return this.isMicrophoneActive();
     }
     return false;
   }
@@ -680,16 +579,7 @@ export class AudioEngine {
   public update(currentTimeSeconds: number): void {
     if (!this.isInitialized || !this.analyzer) return;
 
-    if (this.currentMode === 'spotify' && this.spotifyConnector.analysisSynthesizer.getAnalysis()) {
-      const posSec = this.audioElement.currentTime || 0;
-      const res = this.spotifyConnector.analysisSynthesizer.evaluateBands(posSec);
-      this.analyzer.setExternalBands(res.bands);
-      if (res.shockwave) {
-        this.analyzer.triggerShockwave(2.5, 8.0);
-      }
-    }
-
-    this.analyzer.update(currentTimeSeconds);
+    this.analyzer.update(currentTimeSeconds, !this.activeStreamingTrack && !this.demoGenerator?.getIsPaused());
   }
 
   public getCurrentBands(): AudioBands {
@@ -720,6 +610,6 @@ export class AudioEngine {
   }
 
   public getAudioElement(): HTMLAudioElement {
-    return this.audioElement;
+    return this.activeStreamingTrack ? this.previewElement : this.fileElement;
   }
 }

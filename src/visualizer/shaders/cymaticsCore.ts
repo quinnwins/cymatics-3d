@@ -7,6 +7,13 @@ export const CYMATICS_CORE_GLSL = `
 #define TWO_PI 6.2831853071795864769252867665590
 #define HALF_PI 1.5707963267948966192313216916398
 
+// Interpolate whole azimuthal orders. Multiplying a fractional order by
+// atan(y, x) directly leaves an open seam where the angle wraps at ±pi.
+float angularMode(float angle, float order, float phase) {
+    float base = floor(order);
+    return mix(cos(angle * base + phase), cos(angle * (base + 1.0) + phase), fract(order));
+}
+
 // ----------------------------------------------------------------------------
 // Perceptual OKLab Color Space Conversion & Chroma-Preserving Glow
 // ----------------------------------------------------------------------------

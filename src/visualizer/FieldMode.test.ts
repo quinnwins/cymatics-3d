@@ -316,8 +316,8 @@ f 1 2 3
       expect(controls.getFieldShape()).toBe('torus');
 
       const el = controls.getElement();
-      expect(el.querySelector('#btn-regime-field')?.classList.contains('is-active-emerald')).toBe(true);
-      expect(el.querySelector('button[data-shape="torus"]')?.classList.contains('bg-emerald-500/20')).toBe(true);
+      expect(el.querySelector('#btn-regime-cavity')).not.toBeNull();
+      expect(el.querySelector('button[data-shape="torus"]')?.getAttribute('aria-pressed')).toBe('true');
     });
 
     it('switches between shapes and updates parametric sliders', () => {

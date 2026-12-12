@@ -163,7 +163,10 @@ void main() {
     vec3 binormalRef = cross(tangent, normalRef);
 
     float dr_du = 0.0;
-    float baseRadius = sampleSteffenRadius(u, dr_du);
+    // Convert the profile and its derivative to the illustration's scene units.
+    const float radiusScale = 0.42;
+    float baseRadius = sampleSteffenRadius(u, dr_du) * radiusScale;
+    dr_du *= radiusScale;
 
     // Longitudinal standing wave acoustic modes (F1 + F2)
     float k1 = 0.5 * PI;
@@ -181,7 +184,8 @@ void main() {
     vParticleVelocity = particleVelocity;
 
     float wavePhase = fract(uTime * 3.5 - u * 1.5);
-    float pulse = exp(-pow((wavePhase - 0.5) * 8.0, 2.0)) * uGlottalDrive;
+    float distanceToPulse = (wavePhase - 0.5) * 8.0;
+    float pulse = exp(-distanceToPulse * distanceToPulse) * uGlottalDrive;
     vGlottalPulse = pulse;
 
     float radialDisp = (acousticPressure * 0.035 + pulse * 0.045) * uTissueCompliance;
@@ -261,7 +265,7 @@ void main() {
     vec3 diffuse = glassSubstrate * (diff1 * 0.65 + diff2 + 0.35);
 
     // 5. Scientific Fresnel Edge Rim (Clean Medical Cyan/Sapphire Glow)
-    float NdotV = clamp(dot(N, V), 0.0, 1.0);
+    float NdotV = min(abs(dot(N, V)), 1.0);
     float fresnel = pow(clamp(1.0 - NdotV, 0.0, 1.0), 2.5);
     vec3 rimGlow = mix(vec3(0.10, 0.60, 1.00), vec3(0.00, 0.95, 1.00), fresnel) * fresnel * 0.75;
 
@@ -277,7 +281,7 @@ void main() {
     vec3 finalRgb = diffuse + structuralGrid + velocityColor + pressureColor + pulseColor + rimGlow + laryngealSource + cutawayRim;
     finalRgb = min(finalRgb, vec3(1.35));
 
-    float alpha = clamp(0.70 + fresnel * 0.28 + (vAcousticPressure > 0.1 ? 0.15 : 0.0), 0.0, 0.95);
+    float alpha = clamp(0.47 + fresnel * 0.40 + (vAcousticPressure > 0.1 ? 0.15 : 0.0), 0.0, 0.95);
 
     gl_FragColor = vec4(finalRgb, alpha);
 }

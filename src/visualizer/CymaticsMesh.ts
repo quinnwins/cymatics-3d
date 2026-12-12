@@ -1,17 +1,4 @@
-/**
- * CymaticsMesh.ts
- * SoundForm 3D - Tangible 3D Levitating Acoustic Fluid Resonator / Droplet
- *
- * Features:
- * - High-tessellation deformable fluid droplet geometry (Icosahedron detail 5 = 10,242 verts / 20,480 tris).
- * - Real-time physical modal deformation based on (n, m, l), frequency, and acoustic pressure.
- * - Spherical Harmonics (L0 breathing, L1 dipole, L2 quadrupole, L3 octupole, L4 star lobes) & radial Bessel waves.
- * - Calibrated 3-point studio lighting, subsurface scattering (SSS), chromatic lipid/fluid Fresnel rim,
- *   internal acoustic pressure core glow, and glowing standing wave nodal lines.
- * - Sonic Memory layer: the current spectrum begins at the core while older sound remains farther away.
- * - Responds to ModalSweeperControls (n, m, l sliders, geometry, frequency) smoothly at 120 FPS.
- */
-
+/** An indexed fluid surface displaced by the audio-driven modes. */
 import * as THREE from 'three';
 import { CYMATICS_VERTEX_SHADER, CYMATICS_FRAGMENT_SHADER } from './shaders/cymaticsShader';
 import { PalettePreset } from './ColorPalettes';
@@ -36,8 +23,7 @@ export class CymaticsMesh {
 
     // 1. High-resolution deformable fluid droplet geometry (calibrated radius 1.15)
     const radius = 1.15;
-    const geo = new THREE.IcosahedronGeometry(radius, 5);
-    geo.computeVertexNormals();
+    const geo = new THREE.SphereGeometry(radius, 128, 80);
 
     // 2. Physical 3D Fluid Droplet Shader Material
     this.material = new THREE.ShaderMaterial({
@@ -53,32 +39,22 @@ export class CymaticsMesh {
         uHarmonicMultiplier: { value: 1.0 },
         uBandEnergies: { value: new THREE.Vector4() },
         uHighEnergies: { value: new THREE.Vector2() },
-        uCameraPos: { value: new THREE.Vector3() },
-
-        // Cosine Color Palette in OKLab Space
-        uPaletteA: { value: initialPalette.a.clone() },
-        uPaletteB: { value: initialPalette.b.clone() },
-        uPaletteC: { value: initialPalette.c.clone() },
-        uPaletteD: { value: initialPalette.d.clone() },
         uCoreGlow: { value: initialPalette.coreGlow.clone() },
         uAccent: { value: initialPalette.accent.clone() },
 
-        // Subsurface Scattering Parameters
-        uSubsurfaceColor: { value: new THREE.Vector3(0.08, 0.55, 0.75) },
-        uSubsurfacePower: { value: 3.4 },
-        uSubsurfaceScale: { value: 1.35 },
       },
       transparent: true,
       depthWrite: false,
       blending: THREE.NormalBlending,
-      side: THREE.DoubleSide,
+      side: THREE.FrontSide,
     });
 
     this.mesh = new THREE.Mesh(geo, this.material);
+    this.mesh.renderOrder = 1;
     this.group.add(this.mesh);
 
     // 3. Internal Acoustic Resonator Core Sphere
-    const innerGeo = new THREE.IcosahedronGeometry(radius * 0.42, 3);
+    const innerGeo = new THREE.SphereGeometry(radius * 0.42, 48, 28);
     this.innerCoreMaterial = new THREE.ShaderMaterial({
       vertexShader: `
         varying vec3 vNormal;
@@ -104,7 +80,7 @@ export class CymaticsMesh {
           float fresnel = pow(clamp(1.0 - NdotV, 0.0, 1.0), 2.5);
           float pulse = sin(uTime * 3.0) * 0.10 + 0.90 + uAudioBass * 0.3;
           vec3 finalRgb = mix(uColor * 0.65, uAccent * 0.85, fresnel * 0.5) * pulse;
-          gl_FragColor = vec4(clamp(finalRgb, 0.0, 10.0), 0.40);
+          gl_FragColor = vec4(finalRgb, 0.55 * NdotV * NdotV);
         }
       `,
       uniforms: {
@@ -259,16 +235,9 @@ export class CymaticsMesh {
       u.uModes.value.copy(this.modes);
     }
 
-    if (camera) {
-      u.uCameraPos.value.copy(camera.position);
-    }
-
     const icu = this.innerCoreMaterial.uniforms;
     icu.uTime.value = time;
     icu.uAudioBass.value = bands.x;
-
-    this.mesh.scale.setScalar(1.0);
-    this.innerCore.scale.setScalar(1.0);
 
     // Organic levitating droplet axial precession and wobble
     this.mesh.rotation.y = time * 0.18 + bands.y * 0.3;
@@ -279,19 +248,8 @@ export class CymaticsMesh {
 
   public setPalette(palette: PalettePreset): void {
     const u = this.material.uniforms;
-    u.uPaletteA.value.copy(palette.a);
-    u.uPaletteB.value.copy(palette.b);
-    u.uPaletteC.value.copy(palette.c);
-    u.uPaletteD.value.copy(palette.d);
     u.uCoreGlow.value.copy(palette.coreGlow);
     u.uAccent.value.copy(palette.accent);
-
-    // Update Subsurface color based on palette
-    u.uSubsurfaceColor.value.set(
-      palette.accent.r * 0.5 + palette.coreGlow.r * 0.5,
-      palette.accent.g * 0.5 + palette.coreGlow.g * 0.5,
-      palette.accent.b * 0.5 + palette.coreGlow.b * 0.5
-    );
 
     const icu = this.innerCoreMaterial.uniforms;
     icu.uColor.value.copy(palette.coreGlow);
