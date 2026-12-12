@@ -24,7 +24,9 @@ async function verifyStudio(page) {
   // Inspect the composited screenshot. WebGL can discard its drawing buffer
   // after presenting a frame, and a canvas can exist without showing anything.
   await page.mouse.move(0, 0);
-  const png = await page.screenshot({ path: screenshot, encoding: 'base64' });
+  // Puppeteer returns early for base64 captures. Verify the file CI uploads.
+  await page.screenshot({ path: screenshot });
+  const png = fs.readFileSync(screenshot, 'base64');
   const litPixels = await page.evaluate(async data => {
     const image = new Image();
     image.src = 'data:image/png;base64,' + data;
